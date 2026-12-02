@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -28,10 +27,7 @@ var bludvRu = IndexerMeta{
 
 func (i *Indexer) HandlerBludvRuIndexer(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
-	defer func() {
-		i.metrics.IndexerDuration.WithLabelValues(bludvRu.Label).Observe(time.Since(start).Seconds())
-		i.metrics.IndexerRequests.WithLabelValues(bludvRu.Label).Inc()
-	}()
+	defer i.observeIndexerRequest(bludvRu.Label, start)
 
 	ctx := r.Context()
 	q := r.URL.Query().Get("q")
@@ -70,10 +66,7 @@ func (i *Indexer) HandlerBludvRuIndexer(w http.ResponseWriter, r *http.Request) 
 	doc, err := getListingDocument(ctx, i, targetURL, bludvRu.URL)
 	if err != nil {
 		logging.Error().Err(err).Str("url", targetURL).Msg("Failed to get document")
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
-		i.metrics.IndexerErrors.WithLabelValues(bludvRu.Label).Inc()
+		i.writeIndexerError(w, bludvRu.Label, err)
 		return
 	}
 
@@ -106,11 +99,6 @@ func (i *Indexer) HandlerBludvRuIndexer(w http.ResponseWriter, r *http.Request) 
 
 	if len(links) == 0 {
 		logging.Info().Str("url", targetURL).Msg("No links found")
-		_ = json.NewEncoder(w).Encode(Response{
-			Results: []schema.IndexedTorrent{},
-			Count:   0,
-		})
-		return
 	}
 
 	indexedTorrents := utils.ParallelFlatMap(links, func(link string) ([]schema.IndexedTorrent, error) {
@@ -124,17 +112,7 @@ func (i *Indexer) HandlerBludvRuIndexer(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	postProcessedTorrents := indexedTorrents
-	for _, processor := range i.postProcessors {
-		postProcessedTorrents = processor(i, r, postProcessedTorrents)
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(Response{
-		Results:      postProcessedTorrents,
-		Count:        len(postProcessedTorrents),
-		IndexedCount: len(indexedTorrents),
-	})
+	i.writeIndexerResults(w, r, indexedTorrents)
 }
 
 func extractBludvRuLinks(doc *goquery.Document) []string {

@@ -73,10 +73,7 @@ func (i *Indexer) TorrentFilmesHDsCached(ctx context.Context, query url.Values) 
 
 func (i *Indexer) HandlerTorrentFilmesHDsIndexer(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
-	defer func() {
-		i.metrics.IndexerDuration.WithLabelValues("torrentfilmeshds").Observe(time.Since(start).Seconds())
-		i.metrics.IndexerRequests.WithLabelValues("torrentfilmeshds").Inc()
-	}()
+	defer i.observeIndexerRequest("torrentfilmeshds", start)
 
 	ctx := r.Context()
 	// this route has its own cache instead of the response cache, so nocache is honored here
@@ -129,7 +126,7 @@ func (i *Indexer) HandlerTorrentFilmesHDsIndexer(w http.ResponseWriter, r *http.
 		})
 		if err != nil {
 			logging.Error().Err(err).Str("q", q).Msg("Failed to fetch torrentfilmeshds")
-			i.writeTfhdsError(w, err)
+			i.writeIndexerError(w, "torrentfilmeshds", err)
 			return
 		}
 		raw = v.([]byte)
@@ -143,7 +140,7 @@ func (i *Indexer) HandlerTorrentFilmesHDsIndexer(w http.ResponseWriter, r *http.
 	var resp Response
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		logging.Error().Err(err).Str("q", q).Msg("Failed to decode torrentfilmeshds result")
-		i.writeTfhdsError(w, err)
+		i.writeIndexerError(w, "torrentfilmeshds", err)
 		return
 	}
 
@@ -153,30 +150,18 @@ func (i *Indexer) HandlerTorrentFilmesHDsIndexer(w http.ResponseWriter, r *http.
 	if !fetchedHere {
 		r = withoutSearchIndexing(r)
 	}
-	torrents := resp.Results
-	for _, processor := range i.postProcessors {
-		torrents = processor(i, r, torrents)
-	}
-	resp.Results = torrents
-	resp.Count = len(torrents)
+	resp.Results = i.postProcess(r, resp.Results)
+	resp.Count = len(resp.Results)
 
 	body, err := json.Marshal(resp)
 	if err != nil {
-		i.writeTfhdsError(w, err)
+		i.writeIndexerError(w, "torrentfilmeshds", err)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Cache", cacheStatus)
 	_, _ = w.Write(body)
-}
-
-// writeTfhdsError answers with the same JSON error body as the other indexers.
-func (i *Indexer) writeTfhdsError(w http.ResponseWriter, err error) {
-	i.metrics.IndexerErrors.WithLabelValues("torrentfilmeshds").Inc()
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusInternalServerError)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 }
 
 // fetchTorrentFilmesHDs faz o trabalho pesado (busca + scrape) isolado do handler HTTP.

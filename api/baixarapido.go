@@ -200,10 +200,7 @@ func baixarApidoSearchURL(baseURL, term, page string) string {
 func (i *Indexer) HandlerBaixarApidoIndexer(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	metadata := baixarapido
-	defer func() {
-		i.metrics.IndexerDuration.WithLabelValues(metadata.Label).Observe(time.Since(start).Seconds())
-		i.metrics.IndexerRequests.WithLabelValues(metadata.Label).Inc()
-	}()
+	defer i.observeIndexerRequest(metadata.Label, start)
 
 	ctx := r.Context()
 	q := r.URL.Query().Get("q")
@@ -233,10 +230,7 @@ func (i *Indexer) HandlerBaixarApidoIndexer(w http.ResponseWriter, r *http.Reque
 	doc, err := getListingDocument(ctx, i, targetURL, baixarapido.URL)
 	if err != nil {
 		logging.Error().Err(err).Str("url", targetURL).Msg("Failed to get document")
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
-		i.metrics.IndexerErrors.WithLabelValues(metadata.Label).Inc()
+		i.writeIndexerError(w, metadata.Label, err)
 		return
 	}
 
@@ -308,21 +302,7 @@ func (i *Indexer) HandlerBaixarApidoIndexer(w http.ResponseWriter, r *http.Reque
 	})
 
 	// Temporada/episódio tirados da query viram filtro (o FilterBy já sabe ler).
-	pr := withSeasonEpisodeParams(r, bq.season, bq.episode)
-
-	// Aplica post-processors (similarity, etc)
-	postProcessedTorrents := allTorrents
-	for _, processor := range i.postProcessors {
-		postProcessedTorrents = processor(i, pr, postProcessedTorrents)
-	}
-
-	resp := Response{
-		Count:        len(postProcessedTorrents),
-		IndexedCount: len(allTorrents),
-		Results:      postProcessedTorrents,
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
+	i.writeIndexerResults(w, withSeasonEpisodeParams(r, bq.season, bq.episode), allTorrents)
 }
 
 // withSeasonEpisodeParams devolve r com season/episode da query quando quem
