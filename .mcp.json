@@ -13,7 +13,7 @@
     },
     "redis": {
       "command": "uvx",
-      "args": ["--from", "redis-mcp-server@latest", "redis-mcp-server", "--url", "${REDIS_MCP_URL:-redis://localhost:6379/0}"]
+      "args": ["--from", "redis-mcp-server==0.5.1", "redis-mcp-server", "--url", "${REDIS_MCP_URL:-redis://localhost:6379/0}"]
     }
   }
 }
