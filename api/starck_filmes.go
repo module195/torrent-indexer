@@ -119,42 +119,33 @@ func getTorrentStarckFilmes(ctx context.Context, i *Indexer, link, referer strin
 		imdbLink = fetchIMDBByTitle(searchTitle, page.Year)
 	}
 
-	var indexedTorrents []schema.IndexedTorrent
-	var chanIndexedTorrent = make(chan schema.IndexedTorrent)
+	indexedTorrents := buildEach(releases, func(_ int, rel starckFilmesRelease) (schema.IndexedTorrent, bool) {
+		peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
+		if err != nil {
+			logging.Debug().Err(err).Str("info_hash", rel.InfoHash).Msg("Failed to get leechers and seeders")
+		}
+		if rel.Size == "" {
+			go func() {
+				_, _ = i.magnetMetadataAPI.FetchMetadata(ctx, rel.MagnetLink)
+			}()
+		}
 
-	for _, rel := range releases {
-		go func(rel starckFilmesRelease) {
-			peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
-			if err != nil {
-				logging.Debug().Err(err).Str("info_hash", rel.InfoHash).Msg("Failed to get leechers and seeders")
-			}
-			if rel.Size == "" {
-				go func() {
-					_, _ = i.magnetMetadataAPI.FetchMetadata(ctx, rel.MagnetLink)
-				}()
-			}
-
-			chanIndexedTorrent <- schema.IndexedTorrent{
-				Title:         rel.Title,
-				OriginalTitle: processTitle(page.Title, rel.Audio),
-				Details:       link,
-				Year:          page.Year,
-				IMDB:          imdbLink,
-				Audio:         rel.Audio,
-				MagnetLink:    rel.MagnetLink,
-				Date:          page.Date,
-				InfoHash:      rel.InfoHash,
-				Trackers:      rel.Trackers,
-				LeechCount:    peer,
-				SeedCount:     seed,
-				Size:          rel.Size,
-			}
-		}(rel)
-	}
-
-	for range releases {
-		indexedTorrents = append(indexedTorrents, <-chanIndexedTorrent)
-	}
+		return schema.IndexedTorrent{
+			Title:         rel.Title,
+			OriginalTitle: processTitle(page.Title, rel.Audio),
+			Details:       link,
+			Year:          page.Year,
+			IMDB:          imdbLink,
+			Audio:         rel.Audio,
+			MagnetLink:    rel.MagnetLink,
+			Date:          page.Date,
+			InfoHash:      rel.InfoHash,
+			Trackers:      rel.Trackers,
+			LeechCount:    peer,
+			SeedCount:     seed,
+			Size:          rel.Size,
+		}, true
+	})
 
 	return indexedTorrents, nil
 }

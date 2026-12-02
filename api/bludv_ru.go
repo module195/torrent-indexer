@@ -153,37 +153,28 @@ func getTorrentsBludvRu(ctx context.Context, i *Indexer, link string) ([]schema.
 		return nil, nil
 	}
 
-	var indexedTorrents []schema.IndexedTorrent
-	var chanIndexedTorrent = make(chan schema.IndexedTorrent)
+	indexedTorrents := buildEach(releases, func(_ int, rel bludvRuRelease) (schema.IndexedTorrent, bool) {
+		peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
+		if err != nil {
+			peer, seed = 0, 0
+		}
 
-	for _, rel := range releases {
-		go func(rel bludvRuRelease) {
-			peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
-			if err != nil {
-				peer, seed = 0, 0
-			}
-
-			chanIndexedTorrent <- schema.IndexedTorrent{
-				Title:         rel.Title,
-				OriginalTitle: page.Title,
-				Details:       link,
-				Year:          page.Year,
-				IMDB:          page.IMDB,
-				Audio:         rel.Audio,
-				MagnetLink:    rel.MagnetLink,
-				Date:          page.Date,
-				InfoHash:      rel.InfoHash,
-				Trackers:      rel.Trackers,
-				LeechCount:    peer,
-				SeedCount:     seed,
-				Size:          rel.Size,
-			}
-		}(rel)
-	}
-
-	for range releases {
-		indexedTorrents = append(indexedTorrents, <-chanIndexedTorrent)
-	}
+		return schema.IndexedTorrent{
+			Title:         rel.Title,
+			OriginalTitle: page.Title,
+			Details:       link,
+			Year:          page.Year,
+			IMDB:          page.IMDB,
+			Audio:         rel.Audio,
+			MagnetLink:    rel.MagnetLink,
+			Date:          page.Date,
+			InfoHash:      rel.InfoHash,
+			Trackers:      rel.Trackers,
+			LeechCount:    peer,
+			SeedCount:     seed,
+			Size:          rel.Size,
+		}, true
+	})
 
 	return indexedTorrents, nil
 }

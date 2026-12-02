@@ -162,42 +162,33 @@ func getTorrentsRedeTorrent(ctx context.Context, i *Indexer, link, referer strin
 		imdbLink = "https://www.imdb.com/title/" + imdbLink + "/"
 	}
 
-	var indexedTorrents []schema.IndexedTorrent
-	var chanIndexedTorrent = make(chan schema.IndexedTorrent)
+	indexedTorrents := buildEach(releases, func(_ int, rel redeTorrentRelease) (schema.IndexedTorrent, bool) {
+		peer, seed, err := redeTorrentPeers(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
+		if err != nil {
+			peer, seed = 0, 0
+		}
+		if rel.Size == "" {
+			go func() {
+				_, _ = i.magnetMetadataAPI.FetchMetadata(ctx, rel.MagnetLink)
+			}()
+		}
 
-	for _, rel := range releases {
-		go func(rel redeTorrentRelease) {
-			peer, seed, err := redeTorrentPeers(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
-			if err != nil {
-				peer, seed = 0, 0
-			}
-			if rel.Size == "" {
-				go func() {
-					_, _ = i.magnetMetadataAPI.FetchMetadata(ctx, rel.MagnetLink)
-				}()
-			}
-
-			chanIndexedTorrent <- schema.IndexedTorrent{
-				Title:         rel.Title,
-				OriginalTitle: processTitle(page.Title, rel.Audio),
-				Details:       link,
-				Year:          page.Year,
-				IMDB:          imdbLink,
-				Audio:         rel.Audio,
-				MagnetLink:    rel.MagnetLink,
-				Date:          page.Date,
-				InfoHash:      rel.InfoHash,
-				Trackers:      rel.Trackers,
-				LeechCount:    peer,
-				SeedCount:     seed,
-				Size:          rel.Size,
-			}
-		}(rel)
-	}
-
-	for range releases {
-		indexedTorrents = append(indexedTorrents, <-chanIndexedTorrent)
-	}
+		return schema.IndexedTorrent{
+			Title:         rel.Title,
+			OriginalTitle: processTitle(page.Title, rel.Audio),
+			Details:       link,
+			Year:          page.Year,
+			IMDB:          imdbLink,
+			Audio:         rel.Audio,
+			MagnetLink:    rel.MagnetLink,
+			Date:          page.Date,
+			InfoHash:      rel.InfoHash,
+			Trackers:      rel.Trackers,
+			LeechCount:    peer,
+			SeedCount:     seed,
+			Size:          rel.Size,
+		}, true
+	})
 
 	return indexedTorrents, nil
 }

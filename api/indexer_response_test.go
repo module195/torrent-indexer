@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/module195/torrent-indexer/schema"
@@ -27,5 +28,22 @@ func Test_writeIndexerResults(t *testing.T) {
 	// listed before the filters, which the response cache relies on
 	if string(got["results"]) != "[]" || string(got["count"]) != "0" || string(got["indexed_count"]) != "2" {
 		t.Fatalf("body = %s", w.Body.String())
+	}
+}
+
+func Test_buildEach(t *testing.T) {
+	got := buildEach([]string{"a", "", "c", "panic", "e"}, func(idx int, s string) (schema.IndexedTorrent, bool) {
+		if s == "panic" {
+			panic("boom")
+		}
+		return schema.IndexedTorrent{Title: s}, s != ""
+	})
+	var titles []string
+	for _, it := range got {
+		titles = append(titles, it.Title)
+	}
+	// in item order, without the dropped and the panicking ones
+	if strings.Join(titles, ",") != "a,c,e" {
+		t.Fatalf("titles = %v", titles)
 	}
 }

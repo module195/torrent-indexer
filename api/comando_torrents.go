@@ -161,72 +161,52 @@ func getTorrents(ctx context.Context, i *Indexer, link, referer string) ([]schem
 
 	size = utils.StableUniq(size)
 
-	var chanIndexedTorrent = make(chan schema.IndexedTorrent)
-
-	for it, magnetLink := range magnetLinks {
-		it := it
-		go func(it int, magnetLink string) {
-			defer func() {
-				// a panic here would end the process: drop this torrent instead
-				if r := recover(); r != nil {
-					_ = utils.PanicError(r, "comando_torrents magnet")
-					chanIndexedTorrent <- schema.IndexedTorrent{}
-				}
-			}()
-			magnet, err := magnet.ParseMagnetUri(magnetLink)
-			if err != nil {
-				logging.Error().Err(err).Str("magnet_link", magnetLink).Msg("Failed to parse magnet URI")
-				chanIndexedTorrent <- schema.IndexedTorrent{}
-				return
-			}
-			releaseTitle := cleanComandoTitle(magnet.DisplayName)
-			infoHash := magnet.InfoHash.String()
-			trackers := magnet.Trackers
-			magnetAudio := getAudioFromTitle(releaseTitle, audio)
-
-			peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, infoHash, trackers)
-			if err != nil {
-				logging.Debug().Err(err).Str("info_hash", infoHash).Msg("Failed to get leechers and seeders")
-			}
-
-			title := processTitle(title, magnetAudio)
-
-			// if the number of sizes is equal to the number of magnets, then assign the size to each indexed torrent in order
-			var mySize string
-			if len(size) == len(magnetLinks) {
-				mySize = size[it]
-			}
-			if mySize == "" {
-				go func() {
-					_, _ = i.magnetMetadataAPI.FetchMetadata(ctx, magnetLink)
-				}()
-			}
-
-			ixt := schema.IndexedTorrent{
-				Title:         releaseTitle,
-				OriginalTitle: title,
-				Details:       link,
-				Year:          year,
-				IMDB:          imdbLink,
-				Audio:         magnetAudio,
-				MagnetLink:    magnetLink,
-				Date:          date,
-				InfoHash:      infoHash,
-				Trackers:      trackers,
-				LeechCount:    peer,
-				SeedCount:     seed,
-				Size:          mySize,
-			}
-			chanIndexedTorrent <- ixt
-		}(it, magnetLink)
-	}
-
-	for i := 0; i < len(magnetLinks); i++ {
-		it := <-chanIndexedTorrent
-		if it.InfoHash != "" {
-			indexedTorrents = append(indexedTorrents, it)
+	indexedTorrents = buildEach(magnetLinks, func(it int, magnetLink string) (schema.IndexedTorrent, bool) {
+		magnet, err := magnet.ParseMagnetUri(magnetLink)
+		if err != nil {
+			logging.Error().Err(err).Str("magnet_link", magnetLink).Msg("Failed to parse magnet URI")
+			return schema.IndexedTorrent{}, false
 		}
-	}
+		releaseTitle := cleanComandoTitle(magnet.DisplayName)
+		infoHash := magnet.InfoHash.String()
+		trackers := magnet.Trackers
+		magnetAudio := getAudioFromTitle(releaseTitle, audio)
+
+		peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, infoHash, trackers)
+		if err != nil {
+			logging.Debug().Err(err).Str("info_hash", infoHash).Msg("Failed to get leechers and seeders")
+		}
+
+		title := processTitle(title, magnetAudio)
+
+		// if the number of sizes is equal to the number of magnets, then assign the size to each indexed torrent in order
+		var mySize string
+		if len(size) == len(magnetLinks) {
+			mySize = size[it]
+		}
+		if mySize == "" {
+			go func() {
+				_, _ = i.magnetMetadataAPI.FetchMetadata(ctx, magnetLink)
+			}()
+		}
+
+		ixt := schema.IndexedTorrent{
+			Title:         releaseTitle,
+			OriginalTitle: title,
+			Details:       link,
+			Year:          year,
+			IMDB:          imdbLink,
+			Audio:         magnetAudio,
+			MagnetLink:    magnetLink,
+			Date:          date,
+			InfoHash:      infoHash,
+			Trackers:      trackers,
+			LeechCount:    peer,
+			SeedCount:     seed,
+			Size:          mySize,
+		}
+		return ixt, ixt.InfoHash != ""
+	})
 
 	return indexedTorrents, nil
 }

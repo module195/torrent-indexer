@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
@@ -484,4 +485,34 @@ func processTitle(title string, a []schema.Audio) string {
 	title = appendAudioISO639_2Code(title, a)
 
 	return title
+}
+
+// buildEach runs build for every item of a post at once (each one waits on
+// the tracker scrape for its seeders) and returns the torrents in item order.
+// build returns false to drop the item; a panic drops it too, instead of
+// ending the process.
+func buildEach[T any](items []T, build func(idx int, item T) (schema.IndexedTorrent, bool)) []schema.IndexedTorrent {
+	built := make([]schema.IndexedTorrent, len(items))
+	keep := make([]bool, len(items))
+	var wg sync.WaitGroup
+	for idx, item := range items {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					_ = utils.PanicError(r, "indexer release")
+				}
+			}()
+			built[idx], keep[idx] = build(idx, item)
+		}()
+	}
+	wg.Wait()
+	var out []schema.IndexedTorrent
+	for idx := range items {
+		if keep[idx] {
+			out = append(out, built[idx])
+		}
+	}
+	return out
 }

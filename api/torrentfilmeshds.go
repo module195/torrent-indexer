@@ -381,50 +381,37 @@ func getTorrentsTorrentFilmesHDs(ctx context.Context, i *Indexer, link string) (
 	}
 
 	date := getPublishedDateFromMeta(doc)
-	var indexedTorrents []schema.IndexedTorrent
-	var chanIndexedTorrent = make(chan schema.IndexedTorrent)
-
-	for it, magnetLink := range magnetLinks {
-		go func(it int, magnetLink string) {
-			var pageSize string
-			if len(size) == len(magnetLinks) {
-				pageSize = size[it]
-			}
-			rel, ok := buildTorrentFilmesHDsRelease(title, magnetLink, labels[magnetLink], audio, pageSize)
-			if !ok {
-				chanIndexedTorrent <- schema.IndexedTorrent{}
-				return
-			}
-
-			peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, rel.infoHash, rel.trackers)
-			if err != nil {
-				peer, seed = 0, 0
-			}
-
-			chanIndexedTorrent <- schema.IndexedTorrent{
-				Title:         rel.title,
-				OriginalTitle: processTitle(title, rel.audio),
-				Details:       link,
-				Year:          year,
-				IMDB:          imdbLink,
-				Audio:         rel.audio,
-				MagnetLink:    rel.magnet,
-				Date:          date,
-				InfoHash:      rel.infoHash,
-				Trackers:      rel.trackers,
-				LeechCount:    peer,
-				SeedCount:     seed,
-				Size:          rel.size,
-			}
-		}(it, magnetLink)
-	}
-
-	for i := 0; i < len(magnetLinks); i++ {
-		it := <-chanIndexedTorrent
-		if it.InfoHash != "" {
-			indexedTorrents = append(indexedTorrents, it)
+	indexedTorrents := buildEach(magnetLinks, func(it int, magnetLink string) (schema.IndexedTorrent, bool) {
+		var pageSize string
+		if len(size) == len(magnetLinks) {
+			pageSize = size[it]
 		}
-	}
+		rel, ok := buildTorrentFilmesHDsRelease(title, magnetLink, labels[magnetLink], audio, pageSize)
+		if !ok {
+			return schema.IndexedTorrent{}, false
+		}
+
+		peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, rel.infoHash, rel.trackers)
+		if err != nil {
+			peer, seed = 0, 0
+		}
+
+		return schema.IndexedTorrent{
+			Title:         rel.title,
+			OriginalTitle: processTitle(title, rel.audio),
+			Details:       link,
+			Year:          year,
+			IMDB:          imdbLink,
+			Audio:         rel.audio,
+			MagnetLink:    rel.magnet,
+			Date:          date,
+			InfoHash:      rel.infoHash,
+			Trackers:      rel.trackers,
+			LeechCount:    peer,
+			SeedCount:     seed,
+			Size:          rel.size,
+		}, rel.infoHash != ""
+	})
 
 	return indexedTorrents, nil
 }
