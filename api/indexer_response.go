@@ -16,6 +16,13 @@ func (i *Indexer) observeIndexerRequest(label string, start time.Time) {
 	i.metrics.IndexerRequests.WithLabelValues(label).Inc()
 }
 
+// writeJSONError answers status with {"error": msg}.
+func writeJSONError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
 // writeIndexerError answers 500 with {"error": ...} and counts the error.
 func (i *Indexer) writeIndexerError(w http.ResponseWriter, label string, err error) {
 	i.metrics.IndexerErrors.WithLabelValues(label).Inc()

@@ -21,7 +21,7 @@ Siga as etapas em ordem. Não teste parser contra o site ao vivo: salve o HTML e
 
 Copie a estrutura de um indexer parecido (`rede_torrent.go` é o mais completo):
 - `var <indexer> = IndexerMeta{Label, URL, SearchURL, PagePattern}`; o `Label` vai para métricas (alfanumérico com `_`).
-- `func (i *Indexer) Handler<Nome>Indexer(w, r)`: métricas no `defer`, lê `q` e `page`, monta a URL de listagem, busca links, abre cada post em paralelo, chama os `GlobalPostProcessors` e responde `Response{Results, Count}`.
+- `func (i *Indexer) Handler<Nome>Indexer(w, r)`: `defer i.observeIndexerRequest(<indexer>.Label, start)`, lê `q` e `page`, monta a URL de listagem, busca links, abre cada post em paralelo e termina com `i.writeIndexerResults(w, r, torrents)` (roda os pós-processadores e escreve a `Response`). Erro vai por `i.writeIndexerError(w, <indexer>.Label, err)`.
 - Funções puras de extração recebendo `*goquery.Document` (`extract<Nome>Links`, `parse<Nome>Page`): é o que os testes cobrem.
 - Respeite `INDEXER_<NOME>_URL` (override de URL) como os outros.
 - Tamanho: prefira o do botão/magnet; títulos sem carimbo do site (o `CleanupTitleWebsites` ajuda, mas não conte só com ele).
@@ -34,7 +34,7 @@ Copie a estrutura de um indexer parecido (`rede_torrent.go` é o mais completo):
 
 ## 5. Registrar
 
-1. `api/capabilities.go`: uma entrada em `ActiveIndexers` com `SupportsText`/`SupportsIMDb`, `Tier` (primary/secondary/reserve + `ReserveFor`) e `handle: (*Indexer).Handler<Nome>Indexer`. É o único registro: rota, cache de resposta, `stats.Track`, filtro de consulta (IMDb/texto), `indexer_names`, `/sources` e `/indexers/multi` saem dele.
+1. `api/capabilities.go`: uma entrada em `ActiveIndexers` com `Label` (nome de exibição, ex.: `BluDV`; não é o `IndexerMeta.Label` das métricas), `meta: &<indexer>` (dá o `site` do `/sources?v=2`), `SupportsText`/`SupportsIMDb`, `Tier` (primary/secondary/reserve + `ReserveFor`) e `handle: (*Indexer).Handler<Nome>Indexer`. É o único registro: rota, cache de resposta, `stats.Track`, filtro de consulta (IMDb/texto), `indexer_names`, `/sources` e `/indexers/multi` saem dele.
 2. README: lista "Supported sites" e, se mudou tier, a seção do `/indexers/multi`.
 
 ## 6. Validar na stack

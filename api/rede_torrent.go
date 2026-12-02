@@ -219,7 +219,6 @@ type redeTorrentRelease struct {
 var (
 	reRedeTitleTail   = regexp.MustCompile(`(?i)\s*(torrent|download|dublado|legendado|dual|audio).*$`)
 	reRedeYearParens  = regexp.MustCompile(`\s*\(\d{4}\)\s*`)
-	reRedeIMDBID      = regexp.MustCompile(`tt\d{7,8}`)
 	reRedeSeasonTitle = regexp.MustCompile(`(?i)[\s:–-]*\b(?:\d{1,2}\s*[ªaº]?\s*temporada|season\s*\d{1,2}|s\d{1,2})\b.*$`)
 )
 
@@ -245,7 +244,7 @@ func parseRedeTorrentPage(doc *goquery.Document) (redeTorrentPage, []redeTorrent
 		case "Movie", "TVSeries":
 			ldName = strings.TrimSpace(ld.Name)
 			ldYear = ld.CopyrightYear
-			page.IMDB = reRedeIMDBID.FindString(ld.SameAs)
+			page.IMDB = reIMDbIDInText.FindString(ld.SameAs)
 			page.Series = ld.Type == "TVSeries"
 		}
 	})
@@ -273,7 +272,7 @@ func parseRedeTorrentPage(doc *goquery.Document) (redeTorrentPage, []redeTorrent
 	}
 	if page.IMDB == "" {
 		if href, ok := doc.Find("a[href*='imdb.com/title']").First().Attr("href"); ok {
-			page.IMDB = reRedeIMDBID.FindString(href)
+			page.IMDB = reIMDbIDInText.FindString(href)
 		}
 	}
 	page.Date = getPublishedDateFromMeta(doc)

@@ -39,10 +39,8 @@ type manualEntry struct {
 }
 
 func writeManualError(w http.ResponseWriter, i *Indexer, status int, err error) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 	i.metrics.IndexerErrors.WithLabelValues("manual").Inc()
+	writeJSONError(w, status, err.Error())
 }
 
 // manualPostAllowed checks MANUAL_API_TOKEN when it is set: the POST needs

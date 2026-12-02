@@ -388,7 +388,7 @@ func (s *IndexerStats) Snapshot() []IndexerStatus {
 			Tier: string(c.Tier), ReserveFor: c.ReserveFor, Healthy: true,
 		}
 		if c.meta != nil {
-			is.Site = c.meta.URL
+			is.Site = publicSiteURL(c.meta.URL)
 		}
 		if st := s.byName[c.Name]; st != nil {
 			is.ConsecutiveFailures = st.consecutiveFailures
@@ -514,4 +514,15 @@ func (h *SourcesHandler) probeMeili(done chan struct{}) {
 	h.meiliProbing = nil
 	h.meiliMu.Unlock()
 	close(done)
+}
+
+// publicSiteURL is the indexer's base URL as /sources?v=2 shows it: scheme,
+// host and path only, so credentials or a query in an INDEXER_<NAME>_URL
+// override don't leak to anyone who can read /sources.
+func publicSiteURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
 }

@@ -67,8 +67,6 @@ var (
 	reBATorrentSuffix = regexp.MustCompile(`(?i)\s*torrent.*$`)
 	reBAYearInParens  = regexp.MustCompile(`\((\d{4})\)`)
 	reBAPageCount     = regexp.MustCompile(`(?i)P[aá]gina\s+\d+\s+de\s+(\d+)`)
-	reBANonAlnum      = regexp.MustCompile(`[^a-z0-9]+`)
-	reBAIMDbID        = regexp.MustCompile(`tt\d{7,8}`)
 	reBAResolution    = regexp.MustCompile(`(?i)\b(\d{3,4}p)\b`)
 	reBAHasResolution = regexp.MustCompile(`(?i)\d{3,4}p`)
 	reBA4K            = regexp.MustCompile(`(?i)\b(2160p|4k|uhd)\b`)
@@ -393,7 +391,7 @@ func dedupBaixarApidoEntries(entries []baixarApidoEntry) []baixarApidoEntry {
 
 // baixarApidoWords normaliza para comparar nomes: minúsculas, sem acento, sem pontuação.
 func baixarApidoWords(s string) string {
-	return " " + strings.TrimSpace(reBANonAlnum.ReplaceAllString(normalizeForMatch(s), " ")) + " "
+	return " " + normalizeWords(s) + " "
 }
 
 // rankBaixarApidoEntries põe na frente os resultados cujo nome tem todas as
@@ -677,7 +675,7 @@ func readBaixarApidoPageMeta(doc *goquery.Document) baixarApidoPageMeta {
 		if movie.Type != "Movie" && movie.Type != "TVSeries" {
 			return true
 		}
-		meta.imdb = reBAIMDbID.FindString(fmt.Sprint(nilToEmpty(movie.SameAs)))
+		meta.imdb = reIMDbIDInText.FindString(fmt.Sprint(nilToEmpty(movie.SameAs)))
 		if y := reBAYear.FindString(fmt.Sprint(nilToEmpty(movie.CopyrightYear))); y != "" {
 			meta.year = y
 		}
@@ -685,7 +683,7 @@ func readBaixarApidoPageMeta(doc *goquery.Document) baixarApidoPageMeta {
 	})
 	if meta.imdb == "" {
 		doc.Find(`meta[itemprop="sameAs"]`).EachWithBreak(func(_ int, s *goquery.Selection) bool {
-			meta.imdb = reBAIMDbID.FindString(s.AttrOr("content", ""))
+			meta.imdb = reIMDbIDInText.FindString(s.AttrOr("content", ""))
 			return meta.imdb == ""
 		})
 	}
@@ -788,7 +786,7 @@ func parseBaixarApidoPage(doc *goquery.Document, link string) ([]schema.IndexedT
 	// IMDB: sameAs da página; OMDb/TVmaze só se ela não tiver
 	imdb := meta.imdb
 	if imdb == "" {
-		imdb = reBAIMDbID.FindString(bodyText)
+		imdb = reIMDbIDInText.FindString(bodyText)
 	}
 	if imdb == "" && h1 != "" {
 		// Série: o nome sem "- 2ª Temporada" e sem ano (o da temporada não

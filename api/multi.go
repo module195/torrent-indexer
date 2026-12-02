@@ -40,8 +40,9 @@ var (
 	multiGlobal     = positiveEnvInt("MULTI_GLOBAL_CONCURRENCY", 32)
 )
 
+// positiveEnvInt is utils.EnvInt where zero or less also keeps def.
 func positiveEnvInt(name string, def int) int {
-	if n, err := strconv.Atoi(utils.GetEnvOrDefault(name, "")); err == nil && n > 0 {
+	if n := utils.EnvInt(name, def); n > 0 {
 		return n
 	}
 	return def
@@ -164,12 +165,6 @@ type multiResult struct {
 	idx      int
 	call     multiCall
 	torrents []schema.IndexedTorrent
-}
-
-func writeJSONError(w http.ResponseWriter, status int, msg string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
 
 func (h *MultiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {

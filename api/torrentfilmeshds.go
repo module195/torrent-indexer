@@ -73,7 +73,7 @@ func (i *Indexer) TorrentFilmesHDsCached(ctx context.Context, query url.Values) 
 
 func (i *Indexer) HandlerTorrentFilmesHDsIndexer(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
-	defer i.observeIndexerRequest("torrentfilmeshds", start)
+	defer i.observeIndexerRequest(torrentFilmesHDs.Label, start)
 
 	ctx := r.Context()
 	// this route has its own cache instead of the response cache, so nocache is honored here
@@ -126,7 +126,7 @@ func (i *Indexer) HandlerTorrentFilmesHDsIndexer(w http.ResponseWriter, r *http.
 		})
 		if err != nil {
 			logging.Error().Err(err).Str("q", q).Msg("Failed to fetch torrentfilmeshds")
-			i.writeIndexerError(w, "torrentfilmeshds", err)
+			i.writeIndexerError(w, torrentFilmesHDs.Label, err)
 			return
 		}
 		raw = v.([]byte)
@@ -140,7 +140,7 @@ func (i *Indexer) HandlerTorrentFilmesHDsIndexer(w http.ResponseWriter, r *http.
 	var resp Response
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		logging.Error().Err(err).Str("q", q).Msg("Failed to decode torrentfilmeshds result")
-		i.writeIndexerError(w, "torrentfilmeshds", err)
+		i.writeIndexerError(w, torrentFilmesHDs.Label, err)
 		return
 	}
 
@@ -155,7 +155,7 @@ func (i *Indexer) HandlerTorrentFilmesHDsIndexer(w http.ResponseWriter, r *http.
 
 	body, err := json.Marshal(resp)
 	if err != nil {
-		i.writeIndexerError(w, "torrentfilmeshds", err)
+		i.writeIndexerError(w, torrentFilmesHDs.Label, err)
 		return
 	}
 
@@ -305,13 +305,13 @@ func getTorrentsTorrentFilmesHDs(ctx context.Context, i *Indexer, link string) (
 	// 1. Links diretos
 	doc.Find("a[href*='imdb.com/title']").Each(func(_ int, s *goquery.Selection) {
 		href, _ := s.Attr("href")
-		if m := regexp.MustCompile(`tt\d+`).FindString(href); m != "" {
+		if m := reIMDbIDInText.FindString(href); m != "" {
 			imdbLink = m
 		}
 	})
 	// 2. Padrão ttXXXXXXX no texto
 	if imdbLink == "" {
-		if m := regexp.MustCompile(`tt\d{7,8}`).FindString(doc.Text()); m != "" {
+		if m := reIMDbIDInText.FindString(doc.Text()); m != "" {
 			imdbLink = m
 		}
 	}

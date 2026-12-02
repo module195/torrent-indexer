@@ -178,10 +178,11 @@ func (i *Requster) fetchDocument(ctx context.Context, url, ref, key string) (io.
 		return nil, fmt.Errorf("failed to do request for url %s: %w", url, err)
 	}
 	if err != nil {
-		// try request with flare solverr
-		body, err = i.fs.Get(ctx, url, 3)
-		if err != nil {
-			return nil, fmt.Errorf("failed to do request for url %s: %w", url, err)
+		var fsErr error
+		body, fsErr = i.fs.Get(ctx, url, 3)
+		if fsErr != nil {
+			// keep the plain client's error: without a solver it is the real cause
+			return nil, fmt.Errorf("failed to do request for url %s: %w (flaresolverr: %w)", url, err, fsErr)
 		}
 	} else {
 		defer resp.Body.Close()

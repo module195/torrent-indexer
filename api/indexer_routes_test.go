@@ -54,3 +54,16 @@ func Test_IndexerRoutesCoverActiveIndexers(t *testing.T) {
 		t.Errorf("%d routes for %d indexers", len(routes), len(ActiveIndexers))
 	}
 }
+
+func Test_publicSiteURL(t *testing.T) {
+	cases := map[string]string{
+		"https://bludv.ru":                        "https://bludv.ru",
+		"https://user:pass@mirror.local/x/?k=v#f": "https://mirror.local/x/",
+		"not a url":                               "",
+	}
+	for in, want := range cases {
+		if got := publicSiteURL(in); got != want {
+			t.Errorf("publicSiteURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
