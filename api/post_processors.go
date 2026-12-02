@@ -244,6 +244,7 @@ func FullfilMissingMetadata(i *Indexer, r *http.Request, torrents []schema.Index
 		}
 		m, err := i.magnetMetadataAPI.FetchMetadata(r.Context(), it.MagnetLink)
 		if err != nil {
+			logging.Debug().Err(err).Str("info_hash", it.InfoHash).Msg("Magnet metadata unavailable; keeping the scraped fields")
 			return []schema.IndexedTorrent{it}, nil
 		}
 

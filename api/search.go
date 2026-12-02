@@ -105,6 +105,9 @@ func (h *MeilisearchHandler) SearchTorrentHandler(w http.ResponseWriter, r *http
 		ptQueryStr := translateToPT(query)
 		if ptQueryStr != query {
 			ptResults, err := h.Module.SearchTorrent(ctx, ptQueryStr, limit)
+			if err != nil {
+				logging.WarnWithRequest(r).Err(err).Str("query", ptQueryStr).Msg("Translated search failed; keeping the original results")
+			}
 			if err == nil && len(ptResults) > 0 {
 				ptResults = AddSimilarityCheck(nil, withQuery(r, ptQueryStr), ptResults)
 

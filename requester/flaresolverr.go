@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -378,10 +379,14 @@ type solverCookie struct {
 	Value    string `json:"value"`
 }
 
+// ErrSolverUnavailable is returned when a page needs FlareSolverr and there
+// is none (no FLARESOLVERR_ADDRESS, or it could not be reached). An empty body
+// in its place would be parsed, and cached, as a page with no results.
+var ErrSolverUnavailable = errors.New("flaresolverr unavailable")
+
 func (f *FlareSolverr) Get(ctx context.Context, _url string, attempts int) (io.ReadCloser, error) {
-	// Check if the FlareSolverr instance was initiated
 	if !f.tryInit() {
-		return io.NopCloser(bytes.NewReader([]byte(""))), nil
+		return nil, ErrSolverUnavailable
 	}
 
 	for {

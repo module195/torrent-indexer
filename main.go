@@ -141,49 +141,26 @@ func main() {
 	}
 	var magnetMetadataAPI *magnet.MetadataClient
 	if os.Getenv("MAGNET_METADATA_API_ENABLED") == "true" {
-		timeout := 10 * time.Second
-		if v := os.Getenv("MAGNET_METADATA_API_TIMEOUT_SECONDS"); v != "" {
-			if t, err := strconv.Atoi(v); err == nil {
-				timeout = time.Duration(t) * time.Second
-			}
-		}
+		timeout := time.Duration(envInt("MAGNET_METADATA_API_TIMEOUT_SECONDS", 10)) * time.Second
 		magnetMetadataAPI = magnet.NewClient(os.Getenv("MAGNET_METADATA_API_ADDRESS"), timeout, redis)
 	}
 	metrics := monitoring.NewMetrics()
 	metrics.Register()
 
-	timeoutFlaresolverrMilli := 30000
-	if v := os.Getenv("FLARESOLVERR_TIMEOUT_SECONDS"); v != "" {
-		if t, err := strconv.Atoi(v); err == nil {
-			timeoutFlaresolverrMilli = t * 1000
-		}
-	}
-
-	flaresolverrPoolSize := 5
-	if v := os.Getenv("FLARESOLVERR_POOL_SIZE"); v != "" {
-		if t, err := strconv.Atoi(v); err == nil {
-			flaresolverrPoolSize = t
-		}
-	}
+	timeoutFlaresolverrMilli := envInt("FLARESOLVERR_TIMEOUT_SECONDS", 30) * 1000
+	flaresolverrPoolSize := envInt("FLARESOLVERR_POOL_SIZE", 5)
 
 	flaresolverr := requester.NewFlareSolverr(os.Getenv("FLARESOLVERR_ADDRESS"), timeoutFlaresolverrMilli, flaresolverrPoolSize)
 	prometheus.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Name: "flaresolverr_sessions_available",
 		Help: "Idle FlareSolverr sessions in the pool",
 	}, func() float64 { return float64(flaresolverr.SessionsAvailable()) }))
-	if v := os.Getenv("FLARESOLVERR_HEALTHCHECK_SECONDS"); v != "" {
-		if t, err := strconv.Atoi(v); err == nil && t > 0 {
-			logging.Info().Int("interval_seconds", t).Msg("Enabling FlareSolverr health check")
-			flaresolverr.StartHealthCheck(time.Duration(t) * time.Second)
-		}
+	if t := envInt("FLARESOLVERR_HEALTHCHECK_SECONDS", 0); t > 0 {
+		logging.Info().Int("interval_seconds", t).Msg("Enabling FlareSolverr health check")
+		flaresolverr.StartHealthCheck(time.Duration(t) * time.Second)
 	}
 
-	timeoutRequester := 5000 * time.Millisecond
-	if v := os.Getenv("REQUEST_TIMEOUT_MILLISECONDS"); v != "" {
-		if t, err := strconv.Atoi(v); err == nil {
-			timeoutRequester = time.Duration(t) * time.Millisecond
-		}
-	}
+	timeoutRequester := time.Duration(envInt("REQUEST_TIMEOUT_MILLISECONDS", 5000)) * time.Millisecond
 	req := requester.NewRequester(flaresolverr, redis, timeoutRequester)
 
 	// get shot-lived and long-lived cache expiration from env
@@ -327,4 +304,19 @@ func main() {
 	if err != nil {
 		logging.Fatal().Err(err).Msg("Server failed to start")
 	}
+}
+
+// envInt reads an integer env var; unset keeps def, and an invalid value
+// keeps def with a warning instead of being ignored in silence.
+func envInt(name string, def int) int {
+	v := os.Getenv(name)
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		logging.Warn().Str("env", name).Str("value", v).Int("default", def).Msg("Invalid integer env var, using default")
+		return def
+	}
+	return n
 }
