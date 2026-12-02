@@ -133,7 +133,6 @@ func HandlerIndex(w http.ResponseWriter, r *http.Request) {
 			"torrent-dos-filmes",
 			"comando_torrents",
 			"baixarapido",
-			// disabled: via_filmes, bludv, filme_torrent, vaca_torrent
 		},
 		Endpoints: Endpoints{
 			IndexerGeneric: []EndpointDetail{

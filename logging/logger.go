@@ -1,7 +1,6 @@
 package logging
 
 import (
-	"context"
 	"net/http"
 	"os"
 	"time"
@@ -89,19 +88,6 @@ func WarnWithRequest(r *http.Request) *zerolog.Event {
 		Str("method", r.Method).
 		Str("url", r.URL.String()).
 		Str("client_ip", clientIP)
-}
-
-// WithContext returns a logger event with context values
-func WithContext(ctx context.Context) *zerolog.Event {
-	event := log.Info()
-
-	// Add any context values if needed
-	if reqID := ctx.Value("request_id"); reqID != nil {
-		if id, ok := reqID.(string); ok {
-			event = event.Str("request_id", id)
-		}
-	}
-	return event
 }
 
 // getClientIP extracts the real client IP address from the request

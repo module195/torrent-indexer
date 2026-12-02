@@ -270,14 +270,11 @@ func main() {
 	// Phase 3: per-indexer health/latency for /sources?v=2 (in-memory only)
 	stats := handler.NewIndexerStats()
 	indexerRoutes := map[string]http.HandlerFunc{
-		"baixarapido": respCache.Wrap("baixarapido", stats.Track("baixarapido", indexers.HandlerBaixarApidoIndexer)),
-		//"via_filmes": indexers.HandlerViaFilmesIndexer,
+		"baixarapido":        respCache.Wrap("baixarapido", stats.Track("baixarapido", indexers.HandlerBaixarApidoIndexer)),
 		"comando_torrents":   respCache.Wrap("comando_torrents", stats.Track("comando_torrents", indexers.HandlerComandoIndexer)),
 		"rede_torrent":       respCache.Wrap("rede_torrent", stats.Track("rede_torrent", indexers.HandlerRedeTorrentIndexer)),
 		"starck-filmes":      respCache.Wrap("starck-filmes", stats.Track("starck-filmes", indexers.HandlerStarckFilmesIndexer)),
 		"torrent-dos-filmes": respCache.Wrap("torrent-dos-filmes", stats.Track("torrent-dos-filmes", indexers.HandlerTorrentDosFilmesIndexer)),
-		//"bludv": indexers.HandlerBluDVIndexer,
-		//"vaca_torrent": indexers.HandlerVacaTorrentIndexer,
 		// torrentfilmeshds has its own cache and sets X-Cache itself (BYPASS stays on errors)
 		"torrentfilmeshds": handler.WithXCacheBypass(stats.Track("torrentfilmeshds", indexers.HandlerTorrentFilmesHDsIndexer)),
 		"bludv_ru":         respCache.Wrap("bludv_ru", stats.Track("bludv_ru", indexers.HandlerBludvRuIndexer)),

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -59,29 +58,6 @@ func (i *Indexer) HandlerBetorIndexer(w http.ResponseWriter, r *http.Request) {
 	if isIMDb {
 		// Página dedicada por IMDb (mais estável e precisa)
 		targetURL = base + "/imdb/" + strings.ToLower(q) + "/"
-	} else if q != "" {
-		// Busca normal (caso no futuro queira permitir texto)
-		decoded, err := url.QueryUnescape(q)
-		if err != nil {
-			decoded = q
-		}
-		decoded = strings.ReplaceAll(decoded, "+", " ")
-		decoded = strings.TrimSpace(decoded)
-
-		exactMatch := false
-		if strings.HasPrefix(decoded, `"`) && strings.HasSuffix(decoded, `"`) && len(decoded) > 1 {
-			decoded = strings.Trim(decoded, `"`)
-			exactMatch = true
-		}
-
-		var searchQuery string
-		if exactMatch {
-			searchQuery = `"` + decoded + `"`
-		} else {
-			searchQuery = decoded
-		}
-
-		targetURL = base + "/search/?q=" + url.QueryEscape(searchQuery)
 	} else if page != "" && page != "1" {
 		targetURL = base + "/filmes-e-series/page/" + page + "/"
 	} else {
@@ -179,8 +155,6 @@ func parseBetorItem(ctx context.Context, i *Indexer, item *goquery.Selection) (s
 	seedsStr, _ := item.Attr("data-torrent-num-seeds")
 	peersStr, _ := item.Attr("data-torrent-num-peers")
 	imdbID, _ := item.Attr("data-item-imdb-id")
-	_, _ = item.Attr("data-item-tmdb-id") // available if needed later
-	_, _ = item.Attr("data-item-type")    // "movie" or "tv"
 	providerURL, _ := item.Attr("data-provider-url")
 	insertedAt, _ := item.Attr("data-torrent-inserted-at")
 

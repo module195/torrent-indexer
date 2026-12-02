@@ -214,15 +214,14 @@ settings:
   - name: indexer
     type: select
     label: Indexer
-    default: bludv
+    default: bludv_ru
     options:
       search: Torrent-Indexer Cache
-      bludv: BLUDV
+      bludv_ru: BLUDV
       comando_torrents: Comando Torrents
       torrent-dos-filmes: Torrent dos Filmes
       starck-filmes: Starck Filmes
       rede_torrent: Rede Torrent
-      vaca_torrent: Vaca Torrent
 
 search:
   paths:

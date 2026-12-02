@@ -223,7 +223,7 @@ func (i *Indexer) fetchTorrentFilmesHDs(ctx context.Context, q, page string) (Re
 
 	// Fallback: se não achou nada e é uma busca, tenta queries simplificadas
 	if len(links) == 0 && q != "" && page == "1" {
-		for _, altQ := range buildTorrentFilmesHDsFallbackQueries(q) {
+		for _, altQ := range buildSmartFallbackQueries(q) {
 			altURL := torrentFilmesHDs.URL + torrentFilmesHDs.SearchURL + url.QueryEscape(altQ)
 			logging.Info().
 				Str("original_q", q).
@@ -266,12 +266,6 @@ func (i *Indexer) fetchTorrentFilmesHDs(ctx context.Context, q, page string) (Re
 	}, nil
 }
 
-// buildTorrentFilmesHDsFallbackQueries gera buscas alternativas quando a original falha.
-// Prioriza remoção de SxxEyy e não encurta abaixo de 3 palavras significativas.
-func buildTorrentFilmesHDsFallbackQueries(original string) []string {
-	return buildSmartFallbackQueries(original)
-}
-
 func extractTorrentFilmesHDsLinks(doc *goquery.Document) []string {
 	seen := make(map[string]bool)
 	var links []string
@@ -297,46 +291,6 @@ func extractTorrentFilmesHDsLinks(doc *goquery.Document) []string {
 	})
 
 	return links
-}
-
-// cleanTorrentFilmesHDsTitle limpa o dn= do magnet para um título legível.
-// Preserva tags com hífen (WEB-DL, DUAL-SF, etc.) e remove sufixo (brazilian).
-func cleanTorrentFilmesHDsTitle(raw string) string { //nolint:unused // ainda não chamado; mantido para uso futuro
-	if raw == "" {
-		return ""
-	}
-	s := raw
-
-	// Preserva tags conhecidas com hífen
-	knownHyphen := []string{"WEB-DL", "WEB-RIP", "BD-RIP", "BD-R", "HD-RIP", "HD-TV", "DUAL-AUDIO", "DUAL-SF", "MULTI-AUDIO", "CAM-RIP"}
-	placeholders := map[string]string{}
-	for i, tag := range knownHyphen {
-		ph := fmt.Sprintf("⟦%d⟧", i)
-		if strings.Contains(strings.ToUpper(s), tag) {
-			s = regexp.MustCompile(`(?i)`+regexp.QuoteMeta(tag)).ReplaceAllString(s, ph)
-			placeholders[ph] = tag
-		}
-	}
-
-	// Remove extensão de arquivo
-	s = regexp.MustCompile(`(?i)\.(mkv|mp4|avi|torrent)$`).ReplaceAllString(s, "")
-
-	// Limpa separadores
-	s = strings.ReplaceAll(s, ".", " ")
-	s = strings.ReplaceAll(s, "_", " ")
-	s = strings.ReplaceAll(s, "-", " ")
-	s = regexp.MustCompile(`\s+`).ReplaceAllString(s, " ")
-	s = strings.TrimSpace(s)
-
-	// Restaura tags com hífen
-	for ph, tag := range placeholders {
-		s = strings.ReplaceAll(s, ph, tag)
-	}
-
-	// Remove sufixo (brazilian)
-	s = regexp.MustCompile(`(?i)\s*\(brazilian\)\s*$`).ReplaceAllString(s, "")
-
-	return strings.TrimSpace(s)
 }
 
 func getTorrentsTorrentFilmesHDs(ctx context.Context, i *Indexer, link string) ([]schema.IndexedTorrent, error) {

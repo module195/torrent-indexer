@@ -1,7 +1,6 @@
 package magnet
 
 import (
-	"crypto/sha1"
 	"encoding"
 	"encoding/hex"
 	"fmt"
@@ -63,19 +62,4 @@ func (t *T) UnmarshalText(b []byte) error {
 
 func (t T) MarshalText() (text []byte, err error) {
 	return []byte(t.HexString()), nil
-}
-
-func FromHexString(s string) (h T) {
-	err := h.FromHexString(s)
-	if err != nil {
-		panic(err)
-	}
-	return
-}
-
-func HashBytes(b []byte) (ret T) {
-	hasher := sha1.New()
-	hasher.Write(b)
-	copy(ret[:], hasher.Sum(nil))
-	return
 }
