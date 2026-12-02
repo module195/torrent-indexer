@@ -256,7 +256,7 @@ func parseStarckFilmesPage(doc *goquery.Document) (starckFilmesPage, []starckFil
 
 		releaseTitle := strings.TrimSpace(magnetParsed.DisplayName)
 		audioTitle := releaseTitle
-		if hint := bludvRuLabelAudio(b.label); hint != "" && !hasAudioMarker(releaseTitle) {
+		if hint := labelAudio(b.label); hint != "" && !hasAudioMarker(releaseTitle) {
 			audioTitle += " " + hint
 		}
 

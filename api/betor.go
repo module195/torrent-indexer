@@ -96,7 +96,7 @@ func (i *Indexer) HandlerBetorIndexer(w http.ResponseWriter, r *http.Request) {
 	if idx := strings.Index(pageTitle, " - "); idx > 0 {
 		expectedTitle = strings.TrimSpace(pageTitle[:idx])
 	}
-	expectedNorm := normalizeForMatchBetor(expectedTitle)
+	expectedNorm := normalizeWords(expectedTitle)
 
 	// non-nil so an empty result encodes as [] rather than null
 	indexedTorrents := make([]schema.IndexedTorrent, 0, len(items))
@@ -309,132 +309,6 @@ func extractBetorYear(torrentName, providerURL string, item *goquery.Selection) 
 	return ""
 }
 
-// DedupByInfoHash removes duplicate torrents by info_hash (the magnet's when
-// it is missing), merging metadata: the first copy is kept, with the highest
-// seed count and empty fields filled from the others. Runs for every indexer
-// (GlobalPostProcessors), since several sites list a torrent more than once.
-// Follows the GuIndex approach of using info_hash as the canonical key.
-func DedupByInfoHash(_ *Indexer, _ *http.Request, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
-	type entry struct {
-		torrent schema.IndexedTorrent
-		idx     int
-	}
-	best := map[string]*entry{}
-	var order []string
-
-	for i, t := range torrents {
-		key := torrentKey(t)
-		if key == "" {
-			// No info_hash: keep as-is with unique key
-			key = fmt.Sprintf("__nohash_%d", i)
-		}
-		if existing, ok := best[key]; ok {
-			existing.torrent = mergeTorrent(existing.torrent, t)
-		} else {
-			best[key] = &entry{torrent: t, idx: i}
-			order = append(order, key)
-		}
-	}
-
-	out := make([]schema.IndexedTorrent, 0, len(order))
-	for _, key := range order {
-		out = append(out, best[key].torrent)
-	}
-	return out
-}
-
-// mergeTorrent combines two torrents with the same info_hash.
-// Prefers higher seed/leech counts and fills empty fields.
-func mergeTorrent(a, b schema.IndexedTorrent) schema.IndexedTorrent {
-	out := a
-
-	// Prefer higher seed/leech
-	if b.SeedCount > out.SeedCount {
-		out.SeedCount = b.SeedCount
-	}
-	if b.LeechCount > out.LeechCount {
-		out.LeechCount = b.LeechCount
-	}
-
-	// Fill empty string fields
-	if out.Title == "" && b.Title != "" {
-		out.Title = b.Title
-	}
-	if out.OriginalTitle == "" && b.OriginalTitle != "" {
-		out.OriginalTitle = b.OriginalTitle
-	}
-	if out.Size == "" && b.Size != "" {
-		out.Size = b.Size
-	}
-	if out.Year == "" && b.Year != "" {
-		out.Year = b.Year
-	}
-	if out.Date.IsZero() && !b.Date.IsZero() {
-		out.Date = b.Date
-	}
-	if out.IMDB == "" && b.IMDB != "" {
-		out.IMDB = b.IMDB
-	}
-	if out.Details == "" && b.Details != "" {
-		out.Details = b.Details
-	}
-	if out.MagnetLink == "" && b.MagnetLink != "" {
-		out.MagnetLink = b.MagnetLink
-	}
-	if out.InfoHash == "" && b.InfoHash != "" {
-		out.InfoHash = b.InfoHash
-	}
-	// the file list is what lets a client pick the episode in a season pack;
-	// keep it even when only the other copy has one
-	if len(out.Files) == 0 && len(b.Files) > 0 {
-		out.Files = b.Files
-	}
-
-	// Union of audio tags
-	out.Audio = unionAudio(out.Audio, b.Audio)
-
-	// Union of trackers
-	out.Trackers = unionStrings(out.Trackers, b.Trackers)
-
-	return out
-}
-
-func unionAudio(a, b []schema.Audio) []schema.Audio {
-	seen := map[schema.Audio]bool{}
-	var out []schema.Audio
-	for _, x := range a {
-		if !seen[x] {
-			seen[x] = true
-			out = append(out, x)
-		}
-	}
-	for _, x := range b {
-		if !seen[x] {
-			seen[x] = true
-			out = append(out, x)
-		}
-	}
-	return out
-}
-
-func unionStrings(a, b []string) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, x := range a {
-		if x != "" && !seen[x] {
-			seen[x] = true
-			out = append(out, x)
-		}
-	}
-	for _, x := range b {
-		if x != "" && !seen[x] {
-			seen[x] = true
-			out = append(out, x)
-		}
-	}
-	return out
-}
-
 // Removes site prefixes, residual .EPISODIO-XX patterns, quality tags, and normalizes separators.
 func cleanBetorTitle(raw string) string {
 	if raw == "" {
@@ -513,38 +387,13 @@ func cleanBetorTitle(raw string) string {
 	return strings.TrimSpace(s)
 }
 
-// normalizeForMatchBetor lowercases, removes accents roughly, and strips non-alphanumeric.
-func normalizeForMatchBetor(s string) string {
-	s = strings.ToLower(s)
-	// basic accent strip (enough for PT-BR titles)
-	replacer := strings.NewReplacer(
-		"á", "a", "à", "a", "ã", "a", "â", "a",
-		"é", "e", "ê", "e",
-		"í", "i",
-		"ó", "o", "ô", "o", "õ", "o",
-		"ú", "u", "ü", "u",
-		"ç", "c",
-	)
-	s = replacer.Replace(s)
-	// keep only letters, numbers and spaces
-	var b strings.Builder
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == ' ' {
-			b.WriteRune(r)
-		} else {
-			b.WriteRune(' ')
-		}
-	}
-	return strings.Join(strings.Fields(b.String()), " ")
-}
-
 // isRelevantToTitleBetor returns true if the torrent title shares significant keywords with the expected title.
 // Requires at least 2 matching significant words (length >= 3), or 1 if the expected title is short.
 func isRelevantToTitleBetor(torrentTitle, expectedNorm string) bool {
 	if expectedNorm == "" || torrentTitle == "" {
 		return true // don't filter when we have nothing to compare
 	}
-	torrentNorm := normalizeForMatchBetor(torrentTitle)
+	torrentNorm := normalizeWords(torrentTitle)
 	expectedWords := significantWordsBetor(expectedNorm)
 	if len(expectedWords) == 0 {
 		return true

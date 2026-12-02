@@ -154,79 +154,6 @@ func extractRedeTorrentLinks(doc *goquery.Document) []string {
 	return links
 }
 
-// fetchIMDBByTitle busca IMDB por título usando APIs gratuitas
-func fetchIMDBByTitle(title, year string) string {
-	// Limpa título: remove tags de qualidade, áudio, formato
-	cleanTitle := regexp.MustCompile(`(?i)\s*[-:]?\s*(torrent|download|dublado|legendado|dual|audio|mkv|mp4|1080p|720p|4k|bluray|web-dl|webrip|camrip|x264|x265|hevc|aac|5\.1|remake).*$`).ReplaceAllString(title, "")
-	cleanTitle = regexp.MustCompile(`(?i)\s*\b(19|20)\d{2}\b\s*`).ReplaceAllString(cleanTitle, " ")
-	cleanTitle = regexp.MustCompile(`\s+`).ReplaceAllString(strings.TrimSpace(cleanTitle), " ")
-	cleanTitle = strings.Trim(cleanTitle, " -:")
-	if cleanTitle == "" || len(cleanTitle) < 2 {
-		return ""
-	}
-
-	client := &http.Client{Timeout: 5 * time.Second}
-
-	// Tenta OMDb com ano
-	if year != "" {
-		omdbURL := fmt.Sprintf("https://www.omdbapi.com/?t=%s&y=%s&apikey=trilogy", url.QueryEscape(cleanTitle), year)
-		if resp, err := client.Get(omdbURL); err == nil {
-			defer resp.Body.Close()
-			var result struct {
-				IMDBID string `json:"imdbID"`
-				Title  string `json:"Title"`
-			}
-			if json.NewDecoder(resp.Body).Decode(&result) == nil && result.IMDBID != "" {
-				// Valida se o título retornado é similar
-				if strings.Contains(strings.ToLower(result.Title), strings.ToLower(cleanTitle[:min(len(cleanTitle), 10)])) {
-					return "https://www.imdb.com/title/" + result.IMDBID + "/"
-				}
-			}
-		}
-	}
-
-	// Tenta OMDb sem ano
-	omdbURL := fmt.Sprintf("https://www.omdbapi.com/?t=%s&apikey=trilogy", url.QueryEscape(cleanTitle))
-	if resp, err := client.Get(omdbURL); err == nil {
-		defer resp.Body.Close()
-		var result struct {
-			IMDBID string `json:"imdbID"`
-			Title  string `json:"Title"`
-		}
-		if json.NewDecoder(resp.Body).Decode(&result) == nil && result.IMDBID != "" {
-			if strings.Contains(strings.ToLower(result.Title), strings.ToLower(cleanTitle[:min(len(cleanTitle), 10)])) {
-				return "https://www.imdb.com/title/" + result.IMDBID + "/"
-			}
-		}
-	}
-
-	// Fallback: TVmaze (series)
-	tvmazeURL := fmt.Sprintf("https://api.tvmaze.com/singlesearch/shows?q=%s", url.QueryEscape(cleanTitle))
-	if resp, err := client.Get(tvmazeURL); err == nil {
-		defer resp.Body.Close()
-		var result struct {
-			Name      string `json:"name"`
-			Externals struct {
-				IMDB string `json:"imdb"`
-			} `json:"externals"`
-		}
-		if json.NewDecoder(resp.Body).Decode(&result) == nil && result.Externals.IMDB != "" {
-			if strings.Contains(strings.ToLower(result.Name), strings.ToLower(cleanTitle[:min(len(cleanTitle), 10)])) {
-				return "https://www.imdb.com/title/" + result.Externals.IMDB + "/"
-			}
-		}
-	}
-
-	return ""
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 func getTorrentsRedeTorrent(ctx context.Context, i *Indexer, link, referer string) ([]schema.IndexedTorrent, error) {
 	doc, err := getDocument(ctx, i, link, referer)
 	if err != nil {
@@ -430,7 +357,7 @@ func parseRedeTorrentPage(doc *goquery.Document) (redeTorrentPage, []redeTorrent
 		releaseTitle = withLabelTags(releaseTitle, rw.label)
 
 		audioTitle := releaseTitle
-		if hint := bludvRuLabelAudio(rw.label); hint != "" && !hasAudioMarker(releaseTitle) {
+		if hint := labelAudio(rw.label); hint != "" && !hasAudioMarker(releaseTitle) {
 			audioTitle += " " + hint
 		}
 

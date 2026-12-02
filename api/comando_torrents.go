@@ -284,18 +284,6 @@ func parseLocalizedDate(datePublished string) (time.Time, error) {
 	return time.Time{}, nil
 }
 
-func processTitle(title string, a []schema.Audio) string {
-	// remove ' - Donwload' from title
-	title = strings.ReplaceAll(title, " – Download", "")
-
-	// remove 'comando.la' from title
-	title = strings.ReplaceAll(title, "comando.la", "")
-
-	// add audio ISO 639-2 code to title between ()
-	title = appendAudioISO639_2Code(title, a)
-
-	return title
-}
 func cleanComandoTitle(raw string) string {
 	s := raw
 	// Remove site prefix

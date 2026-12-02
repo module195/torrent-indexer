@@ -312,19 +312,31 @@ func appendAudioISO639_2Code(title string, a []schema.Audio) string {
 
 // normalizeForMatch normaliza texto para comparação (lowercase + remove acentos).
 func normalizeForMatch(s string) string {
-	s = strings.ToLower(s)
-	replacements := map[string]string{
-		"á": "a", "à": "a", "ã": "a", "â": "a",
-		"é": "e", "ê": "e",
-		"í": "i",
-		"ó": "o", "õ": "o", "ô": "o",
-		"ú": "u", "ü": "u",
-		"ç": "c",
+	return accentFolder.Replace(strings.ToLower(s))
+}
+
+var accentFolder = strings.NewReplacer(
+	"á", "a", "à", "a", "ã", "a", "â", "a",
+	"é", "e", "ê", "e",
+	"í", "i",
+	"ó", "o", "õ", "o", "ô", "o",
+	"ú", "u", "ü", "u",
+	"ç", "c",
+)
+
+// normalizeWords is normalizeForMatch with everything but letters and digits
+// turned into single spaces.
+func normalizeWords(s string) string {
+	s = normalizeForMatch(s)
+	var b strings.Builder
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else {
+			b.WriteRune(' ')
+		}
 	}
-	for from, to := range replacements {
-		s = strings.ReplaceAll(s, from, to)
-	}
-	return s
+	return strings.Join(strings.Fields(b.String()), " ")
 }
 
 // reAudioSuffix matches the "(brazilian, eng)" suffix appendAudioISO639_2Code adds.
@@ -456,4 +468,17 @@ func stripReleaseTagPrefix(s string) string {
 		}
 	}
 	return s
+}
+
+func processTitle(title string, a []schema.Audio) string {
+	// remove ' - Donwload' from title
+	title = strings.ReplaceAll(title, " – Download", "")
+
+	// remove 'comando.la' from title
+	title = strings.ReplaceAll(title, "comando.la", "")
+
+	// add audio ISO 639-2 code to title between ()
+	title = appendAudioISO639_2Code(title, a)
+
+	return title
 }

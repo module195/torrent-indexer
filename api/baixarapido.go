@@ -831,7 +831,7 @@ func parseBaixarApidoPage(doc *goquery.Document, link string) ([]schema.IndexedT
 		label := strings.TrimSpace(s.Text())
 		switch {
 		case strings.EqualFold(label, "Idioma:"):
-			lang := normalizeAccents(strings.ToLower(strings.TrimSpace(s.Next().Text())))
+			lang := normalizeForMatch(strings.TrimSpace(s.Next().Text()))
 			if strings.Contains(lang, "portugu") || strings.Contains(lang, "dual") {
 				audio = append(audio, schema.AudioPortuguese)
 			}
@@ -848,7 +848,7 @@ func parseBaixarApidoPage(doc *goquery.Document, link string) ([]schema.IndexedT
 	})
 	if len(audio) == 0 {
 		// Sem ficha: palavras soltas na página
-		allTextNorm := normalizeAccents(strings.ToLower(h1 + " " + bodyText))
+		allTextNorm := normalizeForMatch(h1 + " " + bodyText)
 		if strings.Contains(allTextNorm, "legendado") || strings.Contains(allTextNorm, "english") {
 			audio = append(audio, schema.AudioEnglish)
 		}
@@ -952,20 +952,6 @@ func parseBaixarApidoPage(doc *goquery.Document, link string) ([]schema.IndexedT
 
 	return results, nil
 }
-
-// normalizeAccents remove acentos para comparação
-func normalizeAccents(s string) string {
-	return baixarApidoAccents.Replace(s)
-}
-
-var baixarApidoAccents = strings.NewReplacer(
-	"á", "a", "à", "a", "ã", "a", "â", "a",
-	"é", "e", "ê", "e", "í", "i", "ó", "o", "ô", "o", "õ", "o",
-	"ú", "u", "ç", "c",
-	"Á", "A", "À", "A", "Ã", "A", "Â", "A",
-	"É", "E", "Ê", "E", "Í", "I", "Ó", "O", "Ô", "O", "Õ", "O",
-	"Ú", "U", "Ç", "C",
-)
 
 // sizeNearMagnet returns the size written on a magnet's button: in the link
 // itself or in the closest element around it that names exactly one size.

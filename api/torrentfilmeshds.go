@@ -456,12 +456,6 @@ const (
 	tfhdsIMDBMissCacheTTL = 24 * time.Hour
 )
 
-// URLs das APIs de título; variáveis para os testes.
-var (
-	tfhdsOMDbURL   = "https://www.omdbapi.com/"
-	tfhdsTVmazeURL = "https://api.tvmaze.com/singlesearch/shows"
-)
-
 // torrentFilmesHDsIMDB acha o IMDb de uma página pelo título e pelo ano. Só aceita
 // uma resposta do mesmo ano (filme) ou de uma série no ar naquele ano: na dúvida
 // devolve "", porque um ID errado faz o guindex descartar o torrent, e vazio não.
@@ -489,98 +483,6 @@ func (i *Indexer) torrentFilmesHDsIMDB(ctx context.Context, name, year string, s
 		}
 	}
 	return link
-}
-
-// lookupIMDBByTitleAndYear consulta o OMDb (e o TVmaze, para séries) e só aceita
-// um resultado com o mesmo título e um ano compatível.
-func lookupIMDBByTitleAndYear(ctx context.Context, name, year string, series bool) string {
-	y, err := strconv.Atoi(year)
-	if err != nil {
-		return ""
-	}
-	client := &http.Client{Timeout: 5 * time.Second}
-	get := func(u string, out any) bool {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-		if err != nil {
-			return false
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return false
-		}
-		defer resp.Body.Close()
-		return resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(out) == nil
-	}
-
-	q := url.Values{"t": {name}, "apikey": {"trilogy"}}
-	if series {
-		q.Set("type", "series")
-	} else {
-		q.Set("type", "movie")
-		q.Set("y", year)
-	}
-	var omdb struct {
-		IMDBID string `json:"imdbID"`
-		Title  string `json:"Title"`
-		Year   string `json:"Year"`
-	}
-	if get(tfhdsOMDbURL+"?"+q.Encode(), &omdb) && omdb.IMDBID != "" &&
-		sameTitle(omdb.Title, name) && yearFits(omdb.Year, y, series) {
-		return "https://www.imdb.com/title/" + omdb.IMDBID + "/"
-	}
-
-	if series {
-		var tv struct {
-			Name      string `json:"name"`
-			Premiered string `json:"premiered"`
-			Ended     string `json:"ended"`
-			Externals struct {
-				IMDB string `json:"imdb"`
-			} `json:"externals"`
-		}
-		if get(tfhdsTVmazeURL+"?q="+url.QueryEscape(name), &tv) && tv.Externals.IMDB != "" &&
-			sameTitle(tv.Name, name) && yearFits(firstN(tv.Premiered, 4)+"–"+firstN(tv.Ended, 4), y, true) {
-			return "https://www.imdb.com/title/" + tv.Externals.IMDB + "/"
-		}
-	}
-	return ""
-}
-
-// sameTitle compara títulos sem acento, caixa e pontuação.
-func sameTitle(a, b string) bool {
-	norm := func(s string) string {
-		return strings.TrimSpace(reNonAlphanumeric.ReplaceAllString(normalizeForMatch(s), " "))
-	}
-	return norm(a) != "" && norm(a) == norm(b)
-}
-
-// yearFits diz se o ano do OMDb ("2016", "2021–", "2021–2023") serve para o ano da
-// página. Filme: mesmo ano, com 1 de folga (estreia no Brasil). Série: no ar naquele ano.
-func yearFits(omdbYear string, y int, series bool) bool {
-	parts := strings.SplitN(strings.ReplaceAll(omdbYear, "-", "–"), "–", 2)
-	start, err := strconv.Atoi(strings.TrimSpace(parts[0]))
-	if err != nil {
-		return false
-	}
-	if !series {
-		return start >= y-1 && start <= y+1
-	}
-	if start > y {
-		return false
-	}
-	if len(parts) == 2 {
-		if end, err := strconv.Atoi(strings.TrimSpace(parts[1])); err == nil && end < y {
-			return false
-		}
-	}
-	return true
-}
-
-func firstN(s string, n int) string {
-	if len(s) < n {
-		return s
-	}
-	return s[:n]
 }
 
 // tfhdsRelease é o que a página diz de um magnet, antes do scrape de seeders.
@@ -676,32 +578,6 @@ func buildTorrentFilmesHDsRelease(pageTitle, magnetLink, label string, pageAudio
 var reMagnetDN = regexp.MustCompile(`(?i)[?&]dn=([^&]+)`)
 
 var magnetRegex = regexp.MustCompile(`magnet:\?[^\"'\s<>]+`)
-
-func normalizeMagnet(mag string) string {
-	mag = strings.TrimSpace(mag)
-	// Decodifica entidades HTML (necessário para extrair dn= e xl=)
-	mag = strings.ReplaceAll(mag, "&amp;", "&")
-	mag = strings.ReplaceAll(mag, "&#38;", "&")
-	mag = strings.ReplaceAll(mag, "&#038;", "&")
-	mag = strings.ReplaceAll(mag, "\n", "")
-	mag = strings.ReplaceAll(mag, "\r", "")
-	// Fix missing colon in urn:btih: (goquery strips it)
-	mag = regexp.MustCompile(`xt=urnbtih`).ReplaceAllString(mag, "xt=urn:btih:")
-	mag = regexp.MustCompile(`xt=urn:btih([^:])`).ReplaceAllString(mag, "xt=urn:btih:$1")
-	// o site publica trackers sem "://", ":" e "/" ("udptracker.opentrackr.org1337announce")
-	mag = reMangledTracker.ReplaceAllString(mag, "$1$2://$3:$4/announce")
-	// o tradutor automático do site troca "announce" por "anunciar" em alguns trackers
-	mag = reTranslatedAnnounce.ReplaceAllString(mag, "${1}announce$2")
-	return mag
-}
-
-// reTranslatedAnnounce casa o "anunciar" no fim do caminho de um tracker,
-// com a barra literal ou codificada (%2F).
-var reTranslatedAnnounce = regexp.MustCompile(`(?i)(/|%2F)anunciar(&|$)`)
-
-// reMangledTracker casa um tr= sem pontuação: protocolo, host (termina em letra),
-// porta e "announce" colados.
-var reMangledTracker = regexp.MustCompile(`(?i)([?&]tr=)(udp|https?)([a-z0-9][a-z0-9.-]*\.[a-z]{2,})(\d{2,5})announce\b`)
 
 // collectLinkPHP returns the distinct link.php hrefs of a detail page (at most
 // tfhdsMaxLinkPHP, in page order) and the label of each one's first anchor.
@@ -799,20 +675,6 @@ func audioFromButtonLabel(label string) []schema.Audio {
 	}
 	// "Legendado" não diz o idioma original (pode ser coreano, japonês...): fica com o dn
 	return nil
-}
-
-// sizeFromButtonLabel devolve o tamanho escrito no rótulo do botão ("7.49 GB"),
-// ou "" se o rótulo não tiver exatamente um.
-func sizeFromButtonLabel(label string) string {
-	if sizes := findSizesFromText(label); len(sizes) == 1 {
-		return sizes[0]
-	}
-	return ""
-}
-
-// isGluedRelease reporta um dn sem separadores em volta do SxxEyy.
-func isGluedRelease(title string) bool {
-	return reGluedMarkerBefore.MatchString(title) || reGluedMarkerAfter.MatchString(title)
 }
 
 // releaseFromButtonLabel monta um nome de release a partir do título da página
