@@ -487,11 +487,12 @@ func processTitle(title string, a []schema.Audio) string {
 	return title
 }
 
-// buildEach runs build for every item of a post at once (each one waits on
+// buildEach runs build for every item of a post at once (label names the
+// indexer in the panic log) (each one waits on
 // the tracker scrape for its seeders) and returns the torrents in item order.
 // build returns false to drop the item; a panic drops it too, instead of
 // ending the process.
-func buildEach[T any](items []T, build func(idx int, item T) (schema.IndexedTorrent, bool)) []schema.IndexedTorrent {
+func buildEach[T any](label string, items []T, build func(idx int, item T) (schema.IndexedTorrent, bool)) []schema.IndexedTorrent {
 	built := make([]schema.IndexedTorrent, len(items))
 	keep := make([]bool, len(items))
 	var wg sync.WaitGroup
@@ -501,7 +502,7 @@ func buildEach[T any](items []T, build func(idx int, item T) (schema.IndexedTorr
 			defer wg.Done()
 			defer func() {
 				if r := recover(); r != nil {
-					_ = utils.PanicError(r, "indexer release")
+					_ = utils.PanicError(r, label+" release")
 				}
 			}()
 			built[idx], keep[idx] = build(idx, item)

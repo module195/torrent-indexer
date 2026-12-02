@@ -135,7 +135,7 @@ func getTorrentsTorrentDosFilmes(ctx context.Context, i *Indexer, link, referer 
 
 	size = utils.StableUniq(size)
 
-	indexedTorrents = buildEach(magnetLinks, func(it int, magnetLink string) (schema.IndexedTorrent, bool) {
+	indexedTorrents = buildEach(torrent_dos_filmes.Label, magnetLinks, func(it int, magnetLink string) (schema.IndexedTorrent, bool) {
 		// Limpa espaço comum em magnets malformados
 		magnetLink = strings.TrimSpace(magnetLink)
 		magnetLink = strings.ReplaceAll(magnetLink, "magnet:? ", "magnet:?")

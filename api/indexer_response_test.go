@@ -32,7 +32,7 @@ func Test_writeIndexerResults(t *testing.T) {
 }
 
 func Test_buildEach(t *testing.T) {
-	got := buildEach([]string{"a", "", "c", "panic", "e"}, func(idx int, s string) (schema.IndexedTorrent, bool) {
+	got := buildEach("test", []string{"a", "", "c", "panic", "e"}, func(idx int, s string) (schema.IndexedTorrent, bool) {
 		if s == "panic" {
 			panic("boom")
 		}

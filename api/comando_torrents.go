@@ -161,7 +161,7 @@ func getTorrents(ctx context.Context, i *Indexer, link, referer string) ([]schem
 
 	size = utils.StableUniq(size)
 
-	indexedTorrents = buildEach(magnetLinks, func(it int, magnetLink string) (schema.IndexedTorrent, bool) {
+	indexedTorrents = buildEach(comando.Label, magnetLinks, func(it int, magnetLink string) (schema.IndexedTorrent, bool) {
 		magnet, err := magnet.ParseMagnetUri(magnetLink)
 		if err != nil {
 			logging.Error().Err(err).Str("magnet_link", magnetLink).Msg("Failed to parse magnet URI")

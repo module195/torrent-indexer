@@ -119,7 +119,7 @@ func getTorrentStarckFilmes(ctx context.Context, i *Indexer, link, referer strin
 		imdbLink = fetchIMDBByTitle(searchTitle, page.Year)
 	}
 
-	indexedTorrents := buildEach(releases, func(_ int, rel starckFilmesRelease) (schema.IndexedTorrent, bool) {
+	indexedTorrents := buildEach(starck_filmes.Label, releases, func(_ int, rel starckFilmesRelease) (schema.IndexedTorrent, bool) {
 		peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
 		if err != nil {
 			logging.Debug().Err(err).Str("info_hash", rel.InfoHash).Msg("Failed to get leechers and seeders")

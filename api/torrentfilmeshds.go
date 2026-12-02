@@ -381,7 +381,7 @@ func getTorrentsTorrentFilmesHDs(ctx context.Context, i *Indexer, link string) (
 	}
 
 	date := getPublishedDateFromMeta(doc)
-	indexedTorrents := buildEach(magnetLinks, func(it int, magnetLink string) (schema.IndexedTorrent, bool) {
+	indexedTorrents := buildEach(torrentFilmesHDs.Label, magnetLinks, func(it int, magnetLink string) (schema.IndexedTorrent, bool) {
 		var pageSize string
 		if len(size) == len(magnetLinks) {
 			pageSize = size[it]

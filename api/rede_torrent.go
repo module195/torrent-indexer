@@ -162,7 +162,7 @@ func getTorrentsRedeTorrent(ctx context.Context, i *Indexer, link, referer strin
 		imdbLink = "https://www.imdb.com/title/" + imdbLink + "/"
 	}
 
-	indexedTorrents := buildEach(releases, func(_ int, rel redeTorrentRelease) (schema.IndexedTorrent, bool) {
+	indexedTorrents := buildEach(rede_torrent.Label, releases, func(_ int, rel redeTorrentRelease) (schema.IndexedTorrent, bool) {
 		peer, seed, err := redeTorrentPeers(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
 		if err != nil {
 			peer, seed = 0, 0

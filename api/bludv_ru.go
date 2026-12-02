@@ -153,7 +153,7 @@ func getTorrentsBludvRu(ctx context.Context, i *Indexer, link string) ([]schema.
 		return nil, nil
 	}
 
-	indexedTorrents := buildEach(releases, func(_ int, rel bludvRuRelease) (schema.IndexedTorrent, bool) {
+	indexedTorrents := buildEach(bludvRu.Label, releases, func(_ int, rel bludvRuRelease) (schema.IndexedTorrent, bool) {
 		peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
 		if err != nil {
 			peer, seed = 0, 0
