@@ -46,6 +46,7 @@ You can configure the server using the following environment variables:
   - Possible values: `0` (debug), `1` (info), `2` (warn), `3` (error)
 - `LOG_FORMAT`: (optional) The log format. Can be "json" or default to console logger.
 - `FLARESOLVERR_ADDRESS`: (optional) The address of the FlareSolverr instance. Default: `N/A`
+  Without it (or when it can't be reached), a page that needs it (the plain client failed, or the site answered with a Cloudflare challenge) makes the indexer answer HTTP 500, which counts as a failure in `/sources?v=2`; before 2026-12 it answered an empty list.
 - `FLARESOLVERR_TIMEOUT_SECONDS`: (optional) Timeout for flaresolverr requests. Default: `30`
 - `FLARESOLVERR_POOL_SIZE`: (optional) Number of FlareSolverr sessions in the pool. Default: `5`
   After a solve that returns `cf_clearance`, the plain client reuses that cookie and the solver's user agent for the other pages of the same host, for up to 25 minutes (or the cookie's expiry), so a challenged site costs about one solve per host instead of one per page. If the site still answers with a challenge, the clearance is dropped and reuse stops for that host for 30 minutes (for example when the solver leaves through another IP, since `cf_clearance` is bound to it).
