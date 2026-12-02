@@ -39,10 +39,7 @@ func (i *Indexer) HandlerRedeTorrentIndexer(w http.ResponseWriter, r *http.Reque
 	start := time.Now()
 	metadata := rede_torrent
 
-	defer func() {
-		i.metrics.IndexerDuration.WithLabelValues(metadata.Label).Observe(time.Since(start).Seconds())
-		i.metrics.IndexerRequests.WithLabelValues(metadata.Label).Inc()
-	}()
+	defer i.observeIndexerRequest(metadata.Label, start)
 
 	ctx := r.Context()
 	q := r.URL.Query().Get("q")
@@ -54,9 +51,7 @@ func (i *Indexer) HandlerRedeTorrentIndexer(w http.ResponseWriter, r *http.Reque
 
 	links, err := fetchRedeTorrentLinks(ctx, i, targetURL)
 	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
-		i.metrics.IndexerErrors.WithLabelValues(metadata.Label).Inc()
+		i.writeIndexerError(w, metadata.Label, err)
 		return
 	}
 
@@ -92,17 +87,7 @@ func (i *Indexer) HandlerRedeTorrentIndexer(w http.ResponseWriter, r *http.Reque
 		return getTorrentsRedeTorrent(ctx, i, link, targetURL)
 	})
 
-	postProcessedTorrents := indexedTorrents
-	for _, processor := range i.postProcessors {
-		postProcessedTorrents = processor(i, r, postProcessedTorrents)
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(Response{
-		Results:      postProcessedTorrents,
-		Count:        len(postProcessedTorrents),
-		IndexedCount: len(indexedTorrents),
-	})
+	i.writeIndexerResults(w, r, indexedTorrents)
 }
 
 // redeTorrentListingURL monta a URL da busca ou da listagem. A busca vai para
@@ -154,79 +139,6 @@ func extractRedeTorrentLinks(doc *goquery.Document) []string {
 	return links
 }
 
-// fetchIMDBByTitle busca IMDB por título usando APIs gratuitas
-func fetchIMDBByTitle(title, year string) string {
-	// Limpa título: remove tags de qualidade, áudio, formato
-	cleanTitle := regexp.MustCompile(`(?i)\s*[-:]?\s*(torrent|download|dublado|legendado|dual|audio|mkv|mp4|1080p|720p|4k|bluray|web-dl|webrip|camrip|x264|x265|hevc|aac|5\.1|remake).*$`).ReplaceAllString(title, "")
-	cleanTitle = regexp.MustCompile(`(?i)\s*\b(19|20)\d{2}\b\s*`).ReplaceAllString(cleanTitle, " ")
-	cleanTitle = regexp.MustCompile(`\s+`).ReplaceAllString(strings.TrimSpace(cleanTitle), " ")
-	cleanTitle = strings.Trim(cleanTitle, " -:")
-	if cleanTitle == "" || len(cleanTitle) < 2 {
-		return ""
-	}
-
-	client := &http.Client{Timeout: 5 * time.Second}
-
-	// Tenta OMDb com ano
-	if year != "" {
-		omdbURL := fmt.Sprintf("https://www.omdbapi.com/?t=%s&y=%s&apikey=trilogy", url.QueryEscape(cleanTitle), year)
-		if resp, err := client.Get(omdbURL); err == nil {
-			defer resp.Body.Close()
-			var result struct {
-				IMDBID string `json:"imdbID"`
-				Title  string `json:"Title"`
-			}
-			if json.NewDecoder(resp.Body).Decode(&result) == nil && result.IMDBID != "" {
-				// Valida se o título retornado é similar
-				if strings.Contains(strings.ToLower(result.Title), strings.ToLower(cleanTitle[:min(len(cleanTitle), 10)])) {
-					return "https://www.imdb.com/title/" + result.IMDBID + "/"
-				}
-			}
-		}
-	}
-
-	// Tenta OMDb sem ano
-	omdbURL := fmt.Sprintf("https://www.omdbapi.com/?t=%s&apikey=trilogy", url.QueryEscape(cleanTitle))
-	if resp, err := client.Get(omdbURL); err == nil {
-		defer resp.Body.Close()
-		var result struct {
-			IMDBID string `json:"imdbID"`
-			Title  string `json:"Title"`
-		}
-		if json.NewDecoder(resp.Body).Decode(&result) == nil && result.IMDBID != "" {
-			if strings.Contains(strings.ToLower(result.Title), strings.ToLower(cleanTitle[:min(len(cleanTitle), 10)])) {
-				return "https://www.imdb.com/title/" + result.IMDBID + "/"
-			}
-		}
-	}
-
-	// Fallback: TVmaze (series)
-	tvmazeURL := fmt.Sprintf("https://api.tvmaze.com/singlesearch/shows?q=%s", url.QueryEscape(cleanTitle))
-	if resp, err := client.Get(tvmazeURL); err == nil {
-		defer resp.Body.Close()
-		var result struct {
-			Name      string `json:"name"`
-			Externals struct {
-				IMDB string `json:"imdb"`
-			} `json:"externals"`
-		}
-		if json.NewDecoder(resp.Body).Decode(&result) == nil && result.Externals.IMDB != "" {
-			if strings.Contains(strings.ToLower(result.Name), strings.ToLower(cleanTitle[:min(len(cleanTitle), 10)])) {
-				return "https://www.imdb.com/title/" + result.Externals.IMDB + "/"
-			}
-		}
-	}
-
-	return ""
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 func getTorrentsRedeTorrent(ctx context.Context, i *Indexer, link, referer string) ([]schema.IndexedTorrent, error) {
 	doc, err := getDocument(ctx, i, link, referer)
 	if err != nil {
@@ -250,42 +162,33 @@ func getTorrentsRedeTorrent(ctx context.Context, i *Indexer, link, referer strin
 		imdbLink = "https://www.imdb.com/title/" + imdbLink + "/"
 	}
 
-	var indexedTorrents []schema.IndexedTorrent
-	var chanIndexedTorrent = make(chan schema.IndexedTorrent)
+	indexedTorrents := buildEach(rede_torrent.Label, releases, func(_ int, rel redeTorrentRelease) (schema.IndexedTorrent, bool) {
+		peer, seed, err := redeTorrentPeers(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
+		if err != nil {
+			peer, seed = 0, 0
+		}
+		if rel.Size == "" {
+			go func() {
+				_, _ = i.magnetMetadataAPI.FetchMetadata(ctx, rel.MagnetLink)
+			}()
+		}
 
-	for _, rel := range releases {
-		go func(rel redeTorrentRelease) {
-			peer, seed, err := redeTorrentPeers(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
-			if err != nil {
-				peer, seed = 0, 0
-			}
-			if rel.Size == "" {
-				go func() {
-					_, _ = i.magnetMetadataAPI.FetchMetadata(ctx, rel.MagnetLink)
-				}()
-			}
-
-			chanIndexedTorrent <- schema.IndexedTorrent{
-				Title:         rel.Title,
-				OriginalTitle: processTitle(page.Title, rel.Audio),
-				Details:       link,
-				Year:          page.Year,
-				IMDB:          imdbLink,
-				Audio:         rel.Audio,
-				MagnetLink:    rel.MagnetLink,
-				Date:          page.Date,
-				InfoHash:      rel.InfoHash,
-				Trackers:      rel.Trackers,
-				LeechCount:    peer,
-				SeedCount:     seed,
-				Size:          rel.Size,
-			}
-		}(rel)
-	}
-
-	for range releases {
-		indexedTorrents = append(indexedTorrents, <-chanIndexedTorrent)
-	}
+		return schema.IndexedTorrent{
+			Title:         rel.Title,
+			OriginalTitle: processTitle(page.Title, rel.Audio),
+			Details:       link,
+			Year:          page.Year,
+			IMDB:          imdbLink,
+			Audio:         rel.Audio,
+			MagnetLink:    rel.MagnetLink,
+			Date:          page.Date,
+			InfoHash:      rel.InfoHash,
+			Trackers:      rel.Trackers,
+			LeechCount:    peer,
+			SeedCount:     seed,
+			Size:          rel.Size,
+		}, true
+	})
 
 	return indexedTorrents, nil
 }
@@ -307,7 +210,6 @@ type redeTorrentRelease struct {
 var (
 	reRedeTitleTail   = regexp.MustCompile(`(?i)\s*(torrent|download|dublado|legendado|dual|audio).*$`)
 	reRedeYearParens  = regexp.MustCompile(`\s*\(\d{4}\)\s*`)
-	reRedeIMDBID      = regexp.MustCompile(`tt\d{7,8}`)
 	reRedeSeasonTitle = regexp.MustCompile(`(?i)[\s:–-]*\b(?:\d{1,2}\s*[ªaº]?\s*temporada|season\s*\d{1,2}|s\d{1,2})\b.*$`)
 )
 
@@ -333,7 +235,7 @@ func parseRedeTorrentPage(doc *goquery.Document) (redeTorrentPage, []redeTorrent
 		case "Movie", "TVSeries":
 			ldName = strings.TrimSpace(ld.Name)
 			ldYear = ld.CopyrightYear
-			page.IMDB = reRedeIMDBID.FindString(ld.SameAs)
+			page.IMDB = reIMDbIDInText.FindString(ld.SameAs)
 			page.Series = ld.Type == "TVSeries"
 		}
 	})
@@ -361,7 +263,7 @@ func parseRedeTorrentPage(doc *goquery.Document) (redeTorrentPage, []redeTorrent
 	}
 	if page.IMDB == "" {
 		if href, ok := doc.Find("a[href*='imdb.com/title']").First().Attr("href"); ok {
-			page.IMDB = reRedeIMDBID.FindString(href)
+			page.IMDB = reIMDbIDInText.FindString(href)
 		}
 	}
 	page.Date = getPublishedDateFromMeta(doc)
@@ -430,7 +332,7 @@ func parseRedeTorrentPage(doc *goquery.Document) (redeTorrentPage, []redeTorrent
 		releaseTitle = withLabelTags(releaseTitle, rw.label)
 
 		audioTitle := releaseTitle
-		if hint := bludvRuLabelAudio(rw.label); hint != "" && !hasAudioMarker(releaseTitle) {
+		if hint := labelAudio(rw.label); hint != "" && !hasAudioMarker(releaseTitle) {
 			audioTitle += " " + hint
 		}
 

@@ -46,6 +46,7 @@ You can configure the server using the following environment variables:
   - Possible values: `0` (debug), `1` (info), `2` (warn), `3` (error)
 - `LOG_FORMAT`: (optional) The log format. Can be "json" or default to console logger.
 - `FLARESOLVERR_ADDRESS`: (optional) The address of the FlareSolverr instance. Default: `N/A`
+  Without it (or when it can't be reached), a page that needs it (the plain client failed, or the site answered with a Cloudflare challenge) makes the indexer answer HTTP 500, which counts as a failure in `/sources?v=2`; before 2026-12 it answered an empty list.
 - `FLARESOLVERR_TIMEOUT_SECONDS`: (optional) Timeout for flaresolverr requests. Default: `30`
 - `FLARESOLVERR_POOL_SIZE`: (optional) Number of FlareSolverr sessions in the pool. Default: `5`
   After a solve that returns `cf_clearance`, the plain client reuses that cookie and the solver's user agent for the other pages of the same host, for up to 25 minutes (or the cookie's expiry), so a challenged site costs about one solve per host instead of one per page. If the site still answers with a challenge, the clearance is dropped and reuse stops for that host for 30 minutes (for example when the solver leaves through another IP, since `cf_clearance` is bound to it).
@@ -94,7 +95,7 @@ These additions are optional: existing routes and their JSON are unchanged.
 - **Cache bypass**: add `nocache=1` to an `/indexers/<name>` (or `/indexers/multi`) request, or send `Cache-Control: no-cache`, to skip the cached response and run the indexer again; the fresh result replaces the cached one. `nocache` is not part of the cache key. It skips only the response cache (for `torrentfilmeshds`, its own result cache), not the page cache of `SHORT_LIVED_CACHE_EXPIRATION`. With `RESPONSE_CACHE_BYPASS_TOKEN` set, the bypass also needs `Authorization: Bearer <token>`.
 - **`GET /sources?v=2`**: the same payload as `/sources` (including `indexer_names`) plus:
   - `api_version`: `2`
-  - `indexers`: one entry per active indexer with `name`, `supports_text`, `supports_imdb`, `tier` (`primary`, `secondary` or `reserve`, see `/indexers/multi`), `reserve_for` (reserves only: the primary it mirrors), `healthy` (false after 3 consecutive failed runs, where the queries of one `/indexers/multi` request count as a single run per indexer: HTTP 5xx/403/429, which includes the site itself answering 5xx/403/429, or a run cut by its own 2-minute limit, such as a Cloudflare challenge FlareSolverr can't solve; true again 5 minutes after it went out so clients retry it, doubling on every failed retry up to 1 hour; failures from calls made while it is already out don't change that; always true during the first 2 minutes after start), `retry_after_s` (only while unhealthy: seconds until it is offered again), `consecutive_failures`, `last_failure_at` (RFC 3339, absent until a failure), `p50_ms` (median of the last 50 successful runs; absent until one) and `samples`. Stats live in memory and reset on restart; cached replays (`X-Cache: HIT`) are not counted.
+  - `indexers`: one entry per active indexer with `name`, `label` (display name, e.g. `BluDV`; since 2026-12), `site` (base URL the indexer scrapes, after any `INDEXER_<NAME>_URL` override, with only scheme, host and path, so credentials and query are left out; since 2026-12), `supports_text`, `supports_imdb`, `tier` (`primary`, `secondary` or `reserve`, see `/indexers/multi`), `reserve_for` (reserves only: the primary it mirrors), `healthy` (false after 3 consecutive failed runs, where the queries of one `/indexers/multi` request count as a single run per indexer: HTTP 5xx/403/429, which includes the site itself answering 5xx/403/429, or a run cut by its own 2-minute limit, such as a Cloudflare challenge FlareSolverr can't solve; true again 5 minutes after it went out so clients retry it, doubling on every failed retry up to 1 hour; failures from calls made while it is already out don't change that; always true during the first 2 minutes after start), `retry_after_s` (only while unhealthy: seconds until it is offered again), `consecutive_failures`, `last_failure_at` (RFC 3339, absent until a failure), `p50_ms` (median of the last 50 successful runs; absent until one) and `samples`. Stats live in memory and reset on restart; cached replays (`X-Cache: HIT`) are not counted.
   - `search`: `{"meilisearch": true|false}` (configured and answering; probed at most once a minute)
   - `features`: `{"multi": true, "x_cache": true, "response_cache": true|false}`
 
@@ -214,15 +215,14 @@ settings:
   - name: indexer
     type: select
     label: Indexer
-    default: bludv
+    default: bludv_ru
     options:
       search: Torrent-Indexer Cache
-      bludv: BLUDV
+      bludv_ru: BLUDV
       comando_torrents: Comando Torrents
       torrent-dos-filmes: Torrent dos Filmes
       starck-filmes: Starck Filmes
       rede_torrent: Rede Torrent
-      vaca_torrent: Vaca Torrent
 
 search:
   paths:

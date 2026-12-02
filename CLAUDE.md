@@ -15,10 +15,10 @@ Indexador em Go 1.25 que raspa sites brasileiros de torrent e expõe JSON. É a 
 
 ## Mapa do código
 
-- `main.go`: lê env, monta `indexerRoutes` (nome → handler com `respCache.Wrap` + `stats.Track`) e as rotas.
-- `api/`: um arquivo por site (`bludv_ru.go`, `rede_torrent.go`, `starck_filmes.go`, `betor.go`, `torrentfilmeshds.go`, `baixarapido.go`…), mais `multi.go` (`/indexers/multi`), `capabilities.go` (`ActiveIndexers`, tiers), `response_cache.go`, `search.go`, `post_processors.go`, `betor_dump.go`.
+- `main.go`: lê env e monta as rotas; as dos indexers vêm de `handler.IndexerRoutes`.
+- `api/`: um arquivo por site (`bludv_ru.go`, `rede_torrent.go`, `starck_filmes.go`, `betor.go`, `torrentfilmeshds.go`, `baixarapido.go`…), mais `multi.go` (`/indexers/multi`), `capabilities.go` (`ActiveIndexers`: o registro de cada indexer, com handler, tier e capacidades; `IndexerRoutes`), `response_cache.go`, `search.go`, `post_processors.go`, `betor_dump.go`.
 - `api/testdata/<indexer>/`: HTML real usado nos testes de parser.
-- Fluxo de um `GET /indexers/<nome>`: `skipIMDBQueryMiddleware` (devolve lista vazia se o indexer não aceita IMDb) → `respCache.Wrap` → `stats.Track` → handler do site em `api/<site>.go` (busca a página via `requester`, parseia com goquery, pega seeders em `scrape/`) → cadeia de `PostProcessorFunc` de `api/post_processors.go` (limpeza de título, IMDb, áudio, envio ao Meilisearch, similaridade, sort/limit). `/indexers/multi` chama esses mesmos handlers em processo, por isso cache e stats valem nos dois caminhos.
+- Fluxo de um `GET /indexers/<nome>`: `SkipUnsupportedQuery` (lista vazia se o indexer não aceita a consulta, IMDb ou texto) → `respCache.Wrap` (ou o cache próprio do indexer) → `stats.Track` → handler do site em `api/<site>.go` (busca a página via `requester`, parseia com goquery, pega seeders em `scrape/`) → cadeia de `PostProcessorFunc` de `api/post_processors.go` (limpeza de título, IMDb, áudio, envio ao Meilisearch, similaridade, sort/limit). `/indexers/multi` chama esses mesmos handlers em processo, por isso cache e stats valem nos dois caminhos.
 - `requester/`: HTTP + FlareSolverr/Byparr (pool de sessões). `scrape/`: seeders via UDP trackers. `search/meilisearch.go`. `schema/`: `IndexedTorrent`, regex de áudio. `monitoring/prometheus.go`: métricas.
 
 ## Contrato com o guindex (não quebrar)
@@ -30,9 +30,9 @@ Indexador em Go 1.25 que raspa sites brasileiros de torrent e expõe JSON. É a 
 
 ## Regras
 
-- Novo indexer: use a skill `novo-indexer-scraper`. Todo indexer ativo precisa de rota em `main.go` (senão `Fatal` no start) e entrada em `ActiveIndexers`.
+- Novo indexer: use a skill `novo-indexer-scraper`. O registro é uma entrada em `ActiveIndexers`; rota, cache e `indexer_names` saem dela.
 - Parser sempre testado contra HTML salvo em `api/testdata/`, nunca contra o site ao vivo.
-- Não remova `respCache.Wrap`/`stats.Track` de rotas: o `/sources?v=2` e o cache dependem deles.
+- Não tire `respCache.Wrap`/`stats.Track` de `IndexerRoutes`: o `/sources?v=2` e o cache dependem deles.
 - Respostas externas devem ter limite de tamanho e timeout (auditoria de segurança 28/10).
 
 ## Ferramentas do projeto (Claude Code)

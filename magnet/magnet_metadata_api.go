@@ -67,7 +67,6 @@ func (c *MetadataClient) FetchMetadata(ctx context.Context, magnetURI string) (*
 	if !c.IsEnabled() {
 		return nil, fmt.Errorf("magnet metadata API is not enabled")
 	}
-	// Check cache first
 	m, err := ParseMagnetUri(magnetURI)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse magnet URI: %w", err)
@@ -109,7 +108,6 @@ func (c *MetadataClient) FetchMetadata(ctx context.Context, magnetURI string) (*
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
 
-	// Cache the metadata response
 	cacheData, err := json.Marshal(metadata)
 	if err == nil {
 		_ = c.c.SetWithExpiration(ctx, cacheKey, cacheData, 7*24*time.Hour)

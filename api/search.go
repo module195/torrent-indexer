@@ -75,7 +75,7 @@ func (h *MeilisearchHandler) SearchTorrentHandler(w http.ResponseWriter, r *http
 	// Every hit ties, and Meilisearch returns them oldest first: fetch them
 	// all, so the limit keeps the best seeded (and whatever season/episode
 	// asks for) instead of the first ones indexed.
-	if id := strings.ToLower(query); reIMDbID.MatchString(id) {
+	if id, isIMDb := IMDbIDFromQuery(query); isIMDb {
 		results, err := h.Module.SearchTorrentByIMDB(ctx, id, meilisearch.MaxSearchHits)
 		if err != nil {
 			logSearchError(ctx, err, id)
@@ -87,7 +87,6 @@ func (h *MeilisearchHandler) SearchTorrentHandler(w http.ResponseWriter, r *http
 		return
 	}
 
-	// Try original query
 	results, err := h.Module.SearchTorrent(ctx, query, limit)
 	if err != nil {
 		logSearchError(ctx, err, query)
@@ -105,6 +104,9 @@ func (h *MeilisearchHandler) SearchTorrentHandler(w http.ResponseWriter, r *http
 		ptQueryStr := translateToPT(query)
 		if ptQueryStr != query {
 			ptResults, err := h.Module.SearchTorrent(ctx, ptQueryStr, limit)
+			if err != nil {
+				logging.WarnWithRequest(r).Err(err).Str("query", ptQueryStr).Msg("Translated search failed; keeping the original results")
+			}
 			if err == nil && len(ptResults) > 0 {
 				ptResults = AddSimilarityCheck(nil, withQuery(r, ptQueryStr), ptResults)
 
@@ -171,16 +173,12 @@ func writeSearchResults(w http.ResponseWriter, results []schema.IndexedTorrent) 
 	}
 }
 
-// reIMDbIDInLink finds the ID in an imdb field such as
-// "https://www.imdb.com/title/tt3581920/".
-var reIMDbIDInLink = regexp.MustCompile(`\btt\d{7,8}\b`)
-
 // filterByIMDBID keeps only the torrents whose imdb link has exactly this ID
 // (tt1234567 must not match tt12345678).
 func filterByIMDBID(torrents []schema.IndexedTorrent, id string) []schema.IndexedTorrent {
 	out := make([]schema.IndexedTorrent, 0, len(torrents))
 	for _, it := range torrents {
-		if reIMDbIDInLink.FindString(strings.ToLower(it.IMDB)) == id {
+		if reIMDbIDInText.FindString(strings.ToLower(it.IMDB)) == id {
 			it.Similarity = 1 // exact ID match; the stored score was computed for another query
 			out = append(out, it)
 		}
@@ -222,16 +220,13 @@ var reQueryNoise = regexp.MustCompile(`[^\p{L}\p{N}\s\-]`)
 
 // normalizeQuery cleans the query string
 func normalizeQuery(q string) string {
-	// URL decode
 	decoded, err := url.QueryUnescape(q)
 	if err == nil {
 		q = decoded
 	}
-	// Replace + with space
 	q = strings.ReplaceAll(q, "+", " ")
 	// Remove special chars (including colon) except letters, digits, spaces, hyphens
 	q = reQueryNoise.ReplaceAllString(q, " ")
-	// Collapse multiple spaces
 	q = reWhitespace.ReplaceAllString(q, " ")
 	return strings.TrimSpace(q)
 }
@@ -274,7 +269,6 @@ func translateToPT(query string) string {
 
 	qLower := strings.ToLower(query)
 
-	// Direct match
 	if pt, ok := translations[qLower]; ok {
 		return pt
 	}

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -192,7 +193,6 @@ func (f *FlareSolverr) fillDumbSessions() {
 }
 
 func (f *FlareSolverr) FillSessionPool() error {
-	// Check if the pool is already filled
 	if len(f.sessionPool) == cap(f.sessionPool) {
 		return nil
 	}
@@ -289,7 +289,6 @@ func (f *FlareSolverr) CreateSession() string {
 		logging.Error().Msg("Failed to create FlareSolverr session")
 		return ""
 	}
-	// Add session to the pool
 	f.sessionPool <- session
 
 	logging.Info().Str("session", session).Msg("Created new FlareSolverr session")
@@ -378,10 +377,14 @@ type solverCookie struct {
 	Value    string `json:"value"`
 }
 
+// ErrSolverUnavailable is returned when a page needs FlareSolverr and there
+// is none (no FLARESOLVERR_ADDRESS, or it could not be reached). An empty body
+// in its place would be parsed, and cached, as a page with no results.
+var ErrSolverUnavailable = errors.New("flaresolverr unavailable")
+
 func (f *FlareSolverr) Get(ctx context.Context, _url string, attempts int) (io.ReadCloser, error) {
-	// Check if the FlareSolverr instance was initiated
 	if !f.tryInit() {
-		return io.NopCloser(bytes.NewReader([]byte(""))), nil
+		return nil, ErrSolverUnavailable
 	}
 
 	for {
@@ -436,14 +439,12 @@ func (f *FlareSolverr) get(ctx context.Context, _url string) (io.ReadCloser, boo
 	}
 	defer resp.Body.Close()
 
-	// Parse the response
 	var response Response
 	err = json.NewDecoder(io.LimitReader(resp.Body, flaresolverrMaxBody)).Decode(&response)
 	if err != nil {
 		return nil, false, err
 	}
 
-	// Check if the response was successful
 	if response.Status != "ok" {
 		err := fmt.Errorf("failed to get response: %s, statusCode: %s", response.Message, resp.Status)
 		return nil, resp.StatusCode == http.StatusInternalServerError, err
@@ -451,7 +452,7 @@ func (f *FlareSolverr) get(ctx context.Context, _url string) (io.ReadCloser, boo
 
 	// the site's own status, as the solver saw it: a 5xx/403/429 page is a
 	// failure, the same rule the plain client follows
-	if isUpstreamFailure(response.Solution.Status) {
+	if IsUpstreamFailure(response.Solution.Status) {
 		return nil, false, &UpstreamStatusError{URL: _url, StatusCode: response.Solution.Status}
 	}
 
@@ -515,7 +516,7 @@ func (f *FlareSolverr) get(ctx context.Context, _url string) (io.ReadCloser, boo
 			return nil, false, err
 		}
 		defer secondResp.Body.Close()
-		if isUpstreamFailure(secondResp.StatusCode) {
+		if IsUpstreamFailure(secondResp.StatusCode) {
 			return nil, false, &UpstreamStatusError{URL: _url, StatusCode: secondResp.StatusCode}
 		}
 
@@ -536,7 +537,6 @@ func (f *FlareSolverr) get(ctx context.Context, _url string) (io.ReadCloser, boo
 	if response.Solution.Response != "" {
 		f.clearances.remember(_url, response.Solution)
 	}
-	// Return the original response body
 	return io.NopCloser(bytes.NewReader([]byte(response.Solution.Response))), false, nil
 }
 

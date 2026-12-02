@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
@@ -32,9 +33,19 @@ var (
 	reYearWord        = regexp.MustCompile(`\b(19|20)\d{2}\b`)
 	reLeadingArticle  = regexp.MustCompile(`(?i)^(the|a|o|os|as|um|uma)\s+`)
 	reIMDbID          = regexp.MustCompile(`^tt[0-9]{7,8}$`)
+	// reIMDbIDInText finds an IMDb ID inside a link ("https://www.imdb.com/title/tt3581920/"),
+	// JSON-LD or page text. \b keeps tt123456789 from reading as tt12345678.
+	reIMDbIDInText    = regexp.MustCompile(`\btt\d{7,8}\b`)
 	reQualitySuffix   = regexp.MustCompile(`(?i)(s\d+e\d+|\b(?:1080p|720p|480p|4k|web-dl|webrip|bluray|hdtv|dual|dublado|legendado)).*$`)
 	rePortugueseChars = regexp.MustCompile(`[áéíóúãõç]`)
 )
+
+// IMDbIDFromQuery returns q as an IMDb ID (trimmed, lowercase) when it is one,
+// so " TT1234567" is treated as the ID it is and not sent to a site as text.
+func IMDbIDFromQuery(q string) (string, bool) {
+	id := strings.ToLower(strings.TrimSpace(q))
+	return id, reIMDbID.MatchString(id)
+}
 
 // getDocument retrieves a document from the cache or makes a request to get it.
 // It first checks the Redis cache for the document body.
@@ -305,19 +316,31 @@ func appendAudioISO639_2Code(title string, a []schema.Audio) string {
 
 // normalizeForMatch normaliza texto para comparação (lowercase + remove acentos).
 func normalizeForMatch(s string) string {
-	s = strings.ToLower(s)
-	replacements := map[string]string{
-		"á": "a", "à": "a", "ã": "a", "â": "a",
-		"é": "e", "ê": "e",
-		"í": "i",
-		"ó": "o", "õ": "o", "ô": "o",
-		"ú": "u", "ü": "u",
-		"ç": "c",
+	return accentFolder.Replace(strings.ToLower(s))
+}
+
+var accentFolder = strings.NewReplacer(
+	"á", "a", "à", "a", "ã", "a", "â", "a",
+	"é", "e", "ê", "e",
+	"í", "i",
+	"ó", "o", "õ", "o", "ô", "o",
+	"ú", "u", "ü", "u",
+	"ç", "c",
+)
+
+// normalizeWords is normalizeForMatch with everything but letters and digits
+// turned into single spaces.
+func normalizeWords(s string) string {
+	s = normalizeForMatch(s)
+	var b strings.Builder
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else {
+			b.WriteRune(' ')
+		}
 	}
-	for from, to := range replacements {
-		s = strings.ReplaceAll(s, from, to)
-	}
-	return s
+	return strings.Join(strings.Fields(b.String()), " ")
 }
 
 // reAudioSuffix matches the "(brazilian, eng)" suffix appendAudioISO639_2Code adds.
@@ -449,4 +472,48 @@ func stripReleaseTagPrefix(s string) string {
 		}
 	}
 	return s
+}
+
+func processTitle(title string, a []schema.Audio) string {
+	// remove ' - Donwload' from title
+	title = strings.ReplaceAll(title, " – Download", "")
+
+	// remove 'comando.la' from title
+	title = strings.ReplaceAll(title, "comando.la", "")
+
+	// add audio ISO 639-2 code to title between ()
+	title = appendAudioISO639_2Code(title, a)
+
+	return title
+}
+
+// buildEach runs build for every item of a post at once (label names the
+// indexer in the panic log) (each one waits on
+// the tracker scrape for its seeders) and returns the torrents in item order.
+// build returns false to drop the item; a panic drops it too, instead of
+// ending the process.
+func buildEach[T any](label string, items []T, build func(idx int, item T) (schema.IndexedTorrent, bool)) []schema.IndexedTorrent {
+	built := make([]schema.IndexedTorrent, len(items))
+	keep := make([]bool, len(items))
+	var wg sync.WaitGroup
+	for idx, item := range items {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					_ = utils.PanicError(r, label+" release")
+				}
+			}()
+			built[idx], keep[idx] = build(idx, item)
+		}()
+	}
+	wg.Wait()
+	var out []schema.IndexedTorrent
+	for idx := range items {
+		if keep[idx] {
+			out = append(out, built[idx])
+		}
+	}
+	return out
 }

@@ -37,7 +37,6 @@ var trackersListURLs = []string{
 
 // fetchDynamicTrackers fetches the latest tracker list from GitHub and caches it
 func fetchDynamicTrackers(ctx context.Context, r *cache.Redis) ([]string, error) {
-	// Try to get from cache first
 	cachedTrackers, err := r.Get(ctx, cache.Key(cache.KindMeta, trackersListCacheKey, trackersListCacheKey))
 	if err == nil {
 		var trackers []string
@@ -58,7 +57,6 @@ func fetchDynamicTrackers(ctx context.Context, r *cache.Redis) ([]string, error)
 			continue
 		}
 
-		// Parse the tracker list
 		lines := strings.Split(string(body), "\n")
 		var trackers []string
 		for _, line := range lines {
@@ -75,7 +73,6 @@ func fetchDynamicTrackers(ctx context.Context, r *cache.Redis) ([]string, error)
 			continue
 		}
 
-		// Cache the result
 		trackersJSON, err := json.Marshal(trackers)
 		if err == nil {
 			err = r.SetWithExpiration(ctx, cache.Key(cache.KindMeta, trackersListCacheKey, trackersListCacheKey), trackersJSON, trackersListCacheExpiration)

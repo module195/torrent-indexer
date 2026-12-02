@@ -1,7 +1,6 @@
 package logging
 
 import (
-	"context"
 	"net/http"
 	"os"
 	"time"
@@ -10,9 +9,15 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+// init configures the logger before any package that imports this one sets
+// its package-level vars: those can already log (an invalid env var, for one),
+// and must follow LOG_LEVEL and LOG_FORMAT too.
+func init() {
+	InitLogger()
+}
+
 // InitLogger initializes the global logger with zerolog
 func InitLogger() {
-	// Configure zerolog
 	zerolog.TimeFieldFormat = time.RFC3339
 	// Set log level from environment or default to Info
 	level := zerolog.InfoLevel
@@ -89,19 +94,6 @@ func WarnWithRequest(r *http.Request) *zerolog.Event {
 		Str("method", r.Method).
 		Str("url", r.URL.String()).
 		Str("client_ip", clientIP)
-}
-
-// WithContext returns a logger event with context values
-func WithContext(ctx context.Context) *zerolog.Event {
-	event := log.Info()
-
-	// Add any context values if needed
-	if reqID := ctx.Value("request_id"); reqID != nil {
-		if id, ok := reqID.(string); ok {
-			event = event.Str("request_id", id)
-		}
-	}
-	return event
 }
 
 // getClientIP extracts the real client IP address from the request

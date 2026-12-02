@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -32,10 +31,7 @@ func (i *Indexer) HandlerStarckFilmesIndexer(w http.ResponseWriter, r *http.Requ
 	start := time.Now()
 	metadata := starck_filmes
 
-	defer func() {
-		i.metrics.IndexerDuration.WithLabelValues(metadata.Label).Observe(time.Since(start).Seconds())
-		i.metrics.IndexerRequests.WithLabelValues(metadata.Label).Inc()
-	}()
+	defer i.observeIndexerRequest(metadata.Label, start)
 
 	ctx := r.Context()
 	// supported query params: q, page, filter_results
@@ -62,13 +58,7 @@ func (i *Indexer) HandlerStarckFilmesIndexer(w http.ResponseWriter, r *http.Requ
 	// 24 h document cache, or new posts take a day to show up.
 	doc, err := getListingDocument(ctx, i, targetURL, baseURL)
 	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		err = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
-		if err != nil {
-			logging.ErrorWithRequest(r).Err(err).Msg("Failed to encode error response")
-		}
-		i.metrics.IndexerErrors.WithLabelValues(metadata.Label).Inc()
+		i.writeIndexerError(w, metadata.Label, err)
 		return
 	}
 
@@ -77,26 +67,11 @@ func (i *Indexer) HandlerStarckFilmesIndexer(w http.ResponseWriter, r *http.Requ
 		logging.DebugWithRequest(r).Str("url", targetURL).Msg("No links found")
 	}
 
-	// extract each torrent link
 	indexedTorrents := utils.ParallelFlatMap(links, func(link string) ([]schema.IndexedTorrent, error) {
 		return getTorrentStarckFilmes(ctx, i, link, baseURL)
 	})
 
-	// Apply post-processors
-	postProcessedTorrents := indexedTorrents
-	for _, processor := range i.postProcessors {
-		postProcessedTorrents = processor(i, r, postProcessedTorrents)
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(Response{
-		Results:      postProcessedTorrents,
-		Count:        len(postProcessedTorrents),
-		IndexedCount: len(indexedTorrents),
-	})
-	if err != nil {
-		logging.Error().Err(err).Msg("Failed to encode response")
-	}
+	i.writeIndexerResults(w, r, indexedTorrents)
 }
 
 // extractStarckFilmesLinks returns the title pages listed on a home or search
@@ -144,42 +119,33 @@ func getTorrentStarckFilmes(ctx context.Context, i *Indexer, link, referer strin
 		imdbLink = fetchIMDBByTitle(searchTitle, page.Year)
 	}
 
-	var indexedTorrents []schema.IndexedTorrent
-	var chanIndexedTorrent = make(chan schema.IndexedTorrent)
+	indexedTorrents := buildEach(starck_filmes.Label, releases, func(_ int, rel starckFilmesRelease) (schema.IndexedTorrent, bool) {
+		peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
+		if err != nil {
+			logging.Debug().Err(err).Str("info_hash", rel.InfoHash).Msg("Failed to get leechers and seeders")
+		}
+		if rel.Size == "" {
+			go func() {
+				_, _ = i.magnetMetadataAPI.FetchMetadata(ctx, rel.MagnetLink)
+			}()
+		}
 
-	for _, rel := range releases {
-		go func(rel starckFilmesRelease) {
-			peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
-			if err != nil {
-				logging.Debug().Err(err).Str("info_hash", rel.InfoHash).Msg("Failed to get leechers and seeders")
-			}
-			if rel.Size == "" {
-				go func() {
-					_, _ = i.magnetMetadataAPI.FetchMetadata(ctx, rel.MagnetLink)
-				}()
-			}
-
-			chanIndexedTorrent <- schema.IndexedTorrent{
-				Title:         rel.Title,
-				OriginalTitle: processTitle(page.Title, rel.Audio),
-				Details:       link,
-				Year:          page.Year,
-				IMDB:          imdbLink,
-				Audio:         rel.Audio,
-				MagnetLink:    rel.MagnetLink,
-				Date:          page.Date,
-				InfoHash:      rel.InfoHash,
-				Trackers:      rel.Trackers,
-				LeechCount:    peer,
-				SeedCount:     seed,
-				Size:          rel.Size,
-			}
-		}(rel)
-	}
-
-	for range releases {
-		indexedTorrents = append(indexedTorrents, <-chanIndexedTorrent)
-	}
+		return schema.IndexedTorrent{
+			Title:         rel.Title,
+			OriginalTitle: processTitle(page.Title, rel.Audio),
+			Details:       link,
+			Year:          page.Year,
+			IMDB:          imdbLink,
+			Audio:         rel.Audio,
+			MagnetLink:    rel.MagnetLink,
+			Date:          page.Date,
+			InfoHash:      rel.InfoHash,
+			Trackers:      rel.Trackers,
+			LeechCount:    peer,
+			SeedCount:     seed,
+			Size:          rel.Size,
+		}, true
+	})
 
 	return indexedTorrents, nil
 }
@@ -256,7 +222,7 @@ func parseStarckFilmesPage(doc *goquery.Document) (starckFilmesPage, []starckFil
 
 		releaseTitle := strings.TrimSpace(magnetParsed.DisplayName)
 		audioTitle := releaseTitle
-		if hint := bludvRuLabelAudio(b.label); hint != "" && !hasAudioMarker(releaseTitle) {
+		if hint := labelAudio(b.label); hint != "" && !hasAudioMarker(releaseTitle) {
 			audioTitle += " " + hint
 		}
 

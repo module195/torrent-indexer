@@ -39,7 +39,6 @@ func HTTPLoggingMiddleware(next http.Handler) http.Handler {
 		rw := NewResponseWriter(w)
 		clientIP := getClientIP(r)
 		
-		// Call the next handler
 		next.ServeHTTP(rw, r)
 		
 		duration := time.Since(start)
@@ -52,7 +51,6 @@ func HTTPLoggingMiddleware(next http.Handler) http.Handler {
 			event = log.Error() // Server errors (5xx)
 		}
 		
-		// Build the log event
 		logEvent := event.
 			Str("client_ip", clientIP).
 			Str("method", r.Method).
@@ -67,7 +65,6 @@ func HTTPLoggingMiddleware(next http.Handler) http.Handler {
 			logEvent = logEvent.Str("query", r.URL.RawQuery)
 		}
 		
-		// Log with a formatted message
 		logEvent.Msgf("%s %s %d %dB %v", r.Method, r.URL.Path, rw.statusCode, rw.written, duration)
 	})
 }

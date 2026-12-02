@@ -1,7 +1,9 @@
 package requester
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -113,5 +115,15 @@ func Test_flareSolverrSessionsEnvOverride(t *testing.T) {
 	f := NewFlareSolverr(srv.URL, 5000, 2)
 	if f.SupportsSessions() || fake.seen("sessions.create") != 0 {
 		t.Fatalf("FLARESOLVERR_SESSIONS=false: sessions=%v cmds=%v", f.SupportsSessions(), fake.cmds)
+	}
+}
+
+// Without a solver, a page that needs one is an error, not an empty page
+// that the handler would parse and cache as "no results".
+func TestGetWithoutSolverIsAnError(t *testing.T) {
+	f := NewFlareSolverr("", 1000, 1)
+	body, err := f.Get(context.Background(), "https://example.com/", 3)
+	if !errors.Is(err, ErrSolverUnavailable) || body != nil {
+		t.Fatalf("Get without solver = %v, %v; want nil, ErrSolverUnavailable", body, err)
 	}
 }

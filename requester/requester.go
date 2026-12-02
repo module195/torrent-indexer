@@ -99,7 +99,6 @@ func (i *Requster) SetShortLivedCacheExpiration(expiration time.Duration) {
 func (i *Requster) GetDocument(ctx context.Context, url string, referer ...string) (io.ReadCloser, error) {
 	var body io.ReadCloser
 
-	// Extract referer if provided
 	ref := ""
 	if len(referer) > 0 {
 		ref = referer[0]
@@ -158,7 +157,6 @@ func (i *Requster) fetchDocument(ctx context.Context, url, ref, key string) (io.
 		return nil, err
 	}
 
-	// try request with plain client
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request for url %s: %w", url, err)
@@ -180,9 +178,13 @@ func (i *Requster) fetchDocument(ctx context.Context, url, ref, key string) (io.
 		return nil, fmt.Errorf("failed to do request for url %s: %w", url, err)
 	}
 	if err != nil {
-		// try request with flare solverr
+		plainErr := err
 		body, err = i.fs.Get(ctx, url, 3)
 		if err != nil {
+			// the plain client's error is the real cause when there is no
+			// solver; it goes to the log only, since the error text reaches
+			// the response body and may carry internal addresses
+			logging.Warn().Err(plainErr).Str("url", url).Msg("Plain request failed before FlareSolverr")
 			return nil, fmt.Errorf("failed to do request for url %s: %w", url, err)
 		}
 	} else {
@@ -246,7 +248,7 @@ func (i *Requster) fetchDocument(ctx context.Context, url, ref, key string) (io.
 	// a 5xx, 403 or 429 page is the site failing or blocking us, not a page
 	// without results: report it, so the handler answers with an error and
 	// the source health in /sources?v=2 sees the failure
-	if servedByPlainClient && isUpstreamFailure(resp.StatusCode) {
+	if servedByPlainClient && IsUpstreamFailure(resp.StatusCode) {
 		return nil, &UpstreamStatusError{URL: url, StatusCode: resp.StatusCode}
 	}
 
@@ -284,7 +286,9 @@ func (e *UpstreamStatusError) Error() string {
 	return fmt.Sprintf("upstream returned status %d for url %s", e.StatusCode, e.URL)
 }
 
-func isUpstreamFailure(code int) bool {
+// IsUpstreamFailure reports whether a site's status means it failed, as
+// opposed to answering (even with nothing): 5xx, 403 or 429.
+func IsUpstreamFailure(code int) bool {
 	return code >= 500 || code == http.StatusForbidden || code == http.StatusTooManyRequests
 }
 

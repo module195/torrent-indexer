@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -28,10 +27,7 @@ var bludvRu = IndexerMeta{
 
 func (i *Indexer) HandlerBludvRuIndexer(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
-	defer func() {
-		i.metrics.IndexerDuration.WithLabelValues(bludvRu.Label).Observe(time.Since(start).Seconds())
-		i.metrics.IndexerRequests.WithLabelValues(bludvRu.Label).Inc()
-	}()
+	defer i.observeIndexerRequest(bludvRu.Label, start)
 
 	ctx := r.Context()
 	q := r.URL.Query().Get("q")
@@ -43,7 +39,7 @@ func (i *Indexer) HandlerBludvRuIndexer(w http.ResponseWriter, r *http.Request) 
 	// The site finds a post by its IMDb ID, since every post links its IMDb
 	// page and the WordPress search reads the post body.
 	imdbID := ""
-	if id := strings.ToLower(strings.TrimSpace(q)); reIMDbID.MatchString(id) {
+	if id, isIMDb := IMDbIDFromQuery(q); isIMDb {
 		imdbID, q = id, id
 	}
 
@@ -70,10 +66,7 @@ func (i *Indexer) HandlerBludvRuIndexer(w http.ResponseWriter, r *http.Request) 
 	doc, err := getListingDocument(ctx, i, targetURL, bludvRu.URL)
 	if err != nil {
 		logging.Error().Err(err).Str("url", targetURL).Msg("Failed to get document")
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
-		i.metrics.IndexerErrors.WithLabelValues(bludvRu.Label).Inc()
+		i.writeIndexerError(w, bludvRu.Label, err)
 		return
 	}
 
@@ -106,11 +99,6 @@ func (i *Indexer) HandlerBludvRuIndexer(w http.ResponseWriter, r *http.Request) 
 
 	if len(links) == 0 {
 		logging.Info().Str("url", targetURL).Msg("No links found")
-		_ = json.NewEncoder(w).Encode(Response{
-			Results: []schema.IndexedTorrent{},
-			Count:   0,
-		})
-		return
 	}
 
 	indexedTorrents := utils.ParallelFlatMap(links, func(link string) ([]schema.IndexedTorrent, error) {
@@ -124,17 +112,7 @@ func (i *Indexer) HandlerBludvRuIndexer(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	postProcessedTorrents := indexedTorrents
-	for _, processor := range i.postProcessors {
-		postProcessedTorrents = processor(i, r, postProcessedTorrents)
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(Response{
-		Results:      postProcessedTorrents,
-		Count:        len(postProcessedTorrents),
-		IndexedCount: len(indexedTorrents),
-	})
+	i.writeIndexerResults(w, r, indexedTorrents)
 }
 
 func extractBludvRuLinks(doc *goquery.Document) []string {
@@ -175,37 +153,28 @@ func getTorrentsBludvRu(ctx context.Context, i *Indexer, link string) ([]schema.
 		return nil, nil
 	}
 
-	var indexedTorrents []schema.IndexedTorrent
-	var chanIndexedTorrent = make(chan schema.IndexedTorrent)
+	indexedTorrents := buildEach(bludvRu.Label, releases, func(_ int, rel bludvRuRelease) (schema.IndexedTorrent, bool) {
+		peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
+		if err != nil {
+			peer, seed = 0, 0
+		}
 
-	for _, rel := range releases {
-		go func(rel bludvRuRelease) {
-			peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
-			if err != nil {
-				peer, seed = 0, 0
-			}
-
-			chanIndexedTorrent <- schema.IndexedTorrent{
-				Title:         rel.Title,
-				OriginalTitle: page.Title,
-				Details:       link,
-				Year:          page.Year,
-				IMDB:          page.IMDB,
-				Audio:         rel.Audio,
-				MagnetLink:    rel.MagnetLink,
-				Date:          page.Date,
-				InfoHash:      rel.InfoHash,
-				Trackers:      rel.Trackers,
-				LeechCount:    peer,
-				SeedCount:     seed,
-				Size:          rel.Size,
-			}
-		}(rel)
-	}
-
-	for range releases {
-		indexedTorrents = append(indexedTorrents, <-chanIndexedTorrent)
-	}
+		return schema.IndexedTorrent{
+			Title:         rel.Title,
+			OriginalTitle: page.Title,
+			Details:       link,
+			Year:          page.Year,
+			IMDB:          page.IMDB,
+			Audio:         rel.Audio,
+			MagnetLink:    rel.MagnetLink,
+			Date:          page.Date,
+			InfoHash:      rel.InfoHash,
+			Trackers:      rel.Trackers,
+			LeechCount:    peer,
+			SeedCount:     seed,
+			Size:          rel.Size,
+		}, true
+	})
 
 	return indexedTorrents, nil
 }
@@ -299,7 +268,7 @@ func parseBludvRuPage(doc *goquery.Document) (bludvRuPage, []bludvRuRelease) {
 			continue
 		}
 		label, section := bludvRuMagnetLabel(a)
-		hint := bludvRuLabelAudio(section + " " + label)
+		hint := labelAudio(section + " " + label)
 
 		releaseTitle := magnetParsed.DisplayName
 		audioTitle := releaseTitle
@@ -366,66 +335,4 @@ func bludvRuMagnetLabel(a *goquery.Selection) (label, section string) {
 		}
 	}
 	return label, section
-}
-
-// bludvRuLabelAudio turns what a label or section says about the audio into a
-// release-name marker getAudioFromTitle understands, or "".
-func bludvRuLabelAudio(text string) string {
-	l := " " + reNonAlphanumeric.ReplaceAllString(normalizeForMatch(text), " ") + " "
-	switch {
-	case strings.Contains(l, " nacional "):
-		return "NACIONAL"
-	case strings.Contains(l, " dual "):
-		return "DUAL"
-	case strings.Contains(l, " dublado "):
-		return "DUBLADO"
-	case strings.Contains(l, " legendado "):
-		return "LEGENDADO"
-	}
-	return ""
-}
-
-// hasAudioMarker reports whether a release name already says its audio, using
-// the same words as getAudioFromTitle.
-func hasAudioMarker(releaseTitle string) bool {
-	words := " " + strings.TrimSpace(reNonAlphanumeric.ReplaceAllString(normalizeForMatch(stripAudioSuffix(releaseTitle)), " ")) + " "
-	for _, m := range append(append([]string{}, ptAudioMarkers...), subtitleMarkers...) {
-		if strings.Contains(words, " "+m+" ") {
-			return true
-		}
-	}
-	for w := range otherAudioWords {
-		if strings.Contains(words, " "+w+" ") {
-			return true
-		}
-	}
-	return false
-}
-
-// reLabelTags matches the quality tags a label may tell that a release name
-// lacks: two YTS releases share "Mortal Kombat II (2026) [1080p] [YTS.BZ]"
-// and only the label says one of them is x265.
-var reLabelTags = regexp.MustCompile(`(?i)\b(2160p|1080p|720p|480p|4k|x265|x264|hevc|hdr10\+?|hdr|dv|web-?dl|web-?rip|bluray|brrip)(?:\b|$)`)
-
-// withLabelTags appends to releaseTitle the label's quality tags it lacks.
-func withLabelTags(releaseTitle, label string) string {
-	have := strings.ToLower(reNonAlphanumeric.ReplaceAllString(normalizeForMatch(releaseTitle), ""))
-	var extra []string
-	for _, tag := range reLabelTags.FindAllString(label, -1) {
-		key := strings.ToLower(reNonAlphanumeric.ReplaceAllString(normalizeForMatch(tag), ""))
-		switch {
-		case strings.Contains(have, key):
-			continue
-		case key == "4k" && strings.Contains(have, "2160p"), key == "2160p" && strings.Contains(have, "4k"):
-			continue
-		case key == "hdr" && strings.Contains(have, "hdr10"):
-			continue
-		}
-		have += key
-		extra = append(extra, tag)
-	}
-	if len(extra) == 0 {
-		return releaseTitle
-	}
-	return releaseTitle + " " + strings.Join(extra, " ")
 }

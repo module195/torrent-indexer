@@ -13,8 +13,8 @@ Você é um revisor de contrato entre dois repositórios. O torrent-indexer (Go,
 - Filtre o que importa para o contrato:
   - Tags `json:"..."` adicionadas, removidas, renomeadas, ou que ganharam/perderam `omitempty`/`omitzero`.
   - Tipo de campo trocado (ex.: `string` → `int`, valor → ponteiro, `[]T` que pode virar `null`).
-  - Structs de resposta: `schema/indexed_torrent.go` (`IndexedTorrent`, `File`), `api/multi.go` (`multiCall`, `multiTorrent`, resposta com `results/count/partial/calls`), `api/capabilities.go` (entradas de `indexers` e `features` do `/sources?v=2`), `api/search.go` e `search/` (resposta do `/search`).
-  - Rotas em `main.go` (`/indexers/<nome>`, `/indexers/multi`, `/sources`, `/search`), nomes de indexer em `ActiveIndexers` e tiers.
+  - Structs de resposta: `schema/indexed_torrent.go` (`IndexedTorrent`, `File`), `api/index.go` (`Response`) e `api/indexer_response.go` (`writeIndexerResults`/`writeIndexerError`, que escrevem o JSON de todo `/indexers/<nome>`), `api/multi.go` (`multiCall`, `multiTorrent`, resposta com `results/count/partial/calls`), `api/capabilities.go` (entradas de `indexers` e `features` do `/sources?v=2`), `api/search.go` e `search/` (resposta do `/search`).
+  - Rotas: `/indexers/<nome>` saem de `IndexerRoutes` em `api/capabilities.go`; `/indexers/multi`, `/sources` e `/search` em `main.go`; nomes de indexer em `ActiveIndexers` e tiers.
   - Parâmetros de query aceitos (`q`, `indexers`, `deadline_ms`, `nocache`, `v`, `page`, `filter_results`) e valores do header `X-Cache` (`HIT|MISS|SHARED|BYPASS`).
   - Valores de enum em string (ex.: `state` = ok|error|skipped|timeout|background; `tier` = primary|secondary|reserve).
 

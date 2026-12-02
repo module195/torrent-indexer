@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -44,17 +43,13 @@ func (i *Indexer) HandlerComandoIndexer(w http.ResponseWriter, r *http.Request) 
 	start := time.Now()
 	metadata := comando
 
-	defer func() {
-		i.metrics.IndexerDuration.WithLabelValues(metadata.Label).Observe(time.Since(start).Seconds())
-		i.metrics.IndexerRequests.WithLabelValues(metadata.Label).Inc()
-	}()
+	defer i.observeIndexerRequest(metadata.Label, start)
 
 	ctx := r.Context()
 	// supported query params: q, season, episode, page, filter_results
 	q := r.URL.Query().Get("q")
 	page := pageParam(r)
 
-	// URL encode query param
 	q = url.QueryEscape(q)
 	url := metadata.URL
 	if q != "" {
@@ -66,30 +61,19 @@ func (i *Indexer) HandlerComandoIndexer(w http.ResponseWriter, r *http.Request) 
 	logging.InfoWithRequest(r).Str("target_url", url).Msg("Processing indexer request")
 	resp, err := i.requester.GetDocument(ctx, url)
 	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		err = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
-		if err != nil {
-			logging.ErrorWithRequest(r).Err(err).Msg("Failed to encode error response")
-		}
-		i.metrics.IndexerErrors.WithLabelValues(metadata.Label).Inc()
+		i.writeIndexerError(w, metadata.Label, err)
 		return
 	}
 	defer resp.Close()
 
 	doc, err := goquery.NewDocumentFromReader(resp)
 	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		err = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
-		if err != nil {
-			logging.ErrorWithRequest(r).Err(err).Msg("Failed to encode error response")
-		}
-		i.metrics.IndexerErrors.WithLabelValues(metadata.Label).Inc()
+		i.writeIndexerError(w, metadata.Label, err)
 		return
 	}
 
 	var links []string
 	doc.Find("article").Each(func(i int, s *goquery.Selection) {
-		// get link from h2.entry-title > a
 		link, _ := s.Find("h2.entry-title > a").Attr("href")
 		links = append(links, link)
 	})
@@ -99,26 +83,11 @@ func (i *Indexer) HandlerComandoIndexer(w http.ResponseWriter, r *http.Request) 
 		_ = i.requester.ExpireDocument(ctx, url)
 	}
 
-	// extract each torrent link
 	indexedTorrents := utils.ParallelFlatMap(links, func(link string) ([]schema.IndexedTorrent, error) {
 		return getTorrents(ctx, i, link, url)
 	})
 
-	// Apply post-processors
-	postProcessedTorrents := indexedTorrents
-	for _, processor := range i.postProcessors {
-		postProcessedTorrents = processor(i, r, postProcessedTorrents)
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(Response{
-		Results:      postProcessedTorrents,
-		Count:        len(postProcessedTorrents),
-		IndexedCount: len(indexedTorrents),
-	})
-	if err != nil {
-		logging.Error().Err(err).Msg("Failed to encode response")
-	}
+	i.writeIndexerResults(w, r, indexedTorrents)
 }
 
 func getTorrents(ctx context.Context, i *Indexer, link, referer string) ([]schema.IndexedTorrent, error) {
@@ -192,73 +161,52 @@ func getTorrents(ctx context.Context, i *Indexer, link, referer string) ([]schem
 
 	size = utils.StableUniq(size)
 
-	var chanIndexedTorrent = make(chan schema.IndexedTorrent)
-
-	// for each magnet link, create a new indexed torrent
-	for it, magnetLink := range magnetLinks {
-		it := it
-		go func(it int, magnetLink string) {
-			defer func() {
-				// a panic here would end the process: drop this torrent instead
-				if r := recover(); r != nil {
-					_ = utils.PanicError(r, "comando_torrents magnet")
-					chanIndexedTorrent <- schema.IndexedTorrent{}
-				}
-			}()
-			magnet, err := magnet.ParseMagnetUri(magnetLink)
-			if err != nil {
-				logging.Error().Err(err).Str("magnet_link", magnetLink).Msg("Failed to parse magnet URI")
-				chanIndexedTorrent <- schema.IndexedTorrent{}
-				return
-			}
-			releaseTitle := cleanComandoTitle(magnet.DisplayName)
-			infoHash := magnet.InfoHash.String()
-			trackers := magnet.Trackers
-			magnetAudio := getAudioFromTitle(releaseTitle, audio)
-
-			peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, infoHash, trackers)
-			if err != nil {
-				logging.Debug().Err(err).Str("info_hash", infoHash).Msg("Failed to get leechers and seeders")
-			}
-
-			title := processTitle(title, magnetAudio)
-
-			// if the number of sizes is equal to the number of magnets, then assign the size to each indexed torrent in order
-			var mySize string
-			if len(size) == len(magnetLinks) {
-				mySize = size[it]
-			}
-			if mySize == "" {
-				go func() {
-					_, _ = i.magnetMetadataAPI.FetchMetadata(ctx, magnetLink)
-				}()
-			}
-
-			ixt := schema.IndexedTorrent{
-				Title:         releaseTitle,
-				OriginalTitle: title,
-				Details:       link,
-				Year:          year,
-				IMDB:          imdbLink,
-				Audio:         magnetAudio,
-				MagnetLink:    magnetLink,
-				Date:          date,
-				InfoHash:      infoHash,
-				Trackers:      trackers,
-				LeechCount:    peer,
-				SeedCount:     seed,
-				Size:          mySize,
-			}
-			chanIndexedTorrent <- ixt
-		}(it, magnetLink)
-	}
-
-	for i := 0; i < len(magnetLinks); i++ {
-		it := <-chanIndexedTorrent
-		if it.InfoHash != "" {
-			indexedTorrents = append(indexedTorrents, it)
+	indexedTorrents = buildEach(comando.Label, magnetLinks, func(it int, magnetLink string) (schema.IndexedTorrent, bool) {
+		magnet, err := magnet.ParseMagnetUri(magnetLink)
+		if err != nil {
+			logging.Error().Err(err).Str("magnet_link", magnetLink).Msg("Failed to parse magnet URI")
+			return schema.IndexedTorrent{}, false
 		}
-	}
+		releaseTitle := cleanComandoTitle(magnet.DisplayName)
+		infoHash := magnet.InfoHash.String()
+		trackers := magnet.Trackers
+		magnetAudio := getAudioFromTitle(releaseTitle, audio)
+
+		peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, infoHash, trackers)
+		if err != nil {
+			logging.Debug().Err(err).Str("info_hash", infoHash).Msg("Failed to get leechers and seeders")
+		}
+
+		title := processTitle(title, magnetAudio)
+
+		// if the number of sizes is equal to the number of magnets, then assign the size to each indexed torrent in order
+		var mySize string
+		if len(size) == len(magnetLinks) {
+			mySize = size[it]
+		}
+		if mySize == "" {
+			go func() {
+				_, _ = i.magnetMetadataAPI.FetchMetadata(ctx, magnetLink)
+			}()
+		}
+
+		ixt := schema.IndexedTorrent{
+			Title:         releaseTitle,
+			OriginalTitle: title,
+			Details:       link,
+			Year:          year,
+			IMDB:          imdbLink,
+			Audio:         magnetAudio,
+			MagnetLink:    magnetLink,
+			Date:          date,
+			InfoHash:      infoHash,
+			Trackers:      trackers,
+			LeechCount:    peer,
+			SeedCount:     seed,
+			Size:          mySize,
+		}
+		return ixt, ixt.InfoHash != ""
+	})
 
 	return indexedTorrents, nil
 }
@@ -268,7 +216,6 @@ func parseLocalizedDate(datePublished string) (time.Time, error) {
 	matches := re.FindStringSubmatch(datePublished)
 	if len(matches) > 0 {
 		day := matches[1]
-		// append 0 to single digit day
 		if len(day) == 1 {
 			day = fmt.Sprintf("0%s", day)
 		}
@@ -284,21 +231,8 @@ func parseLocalizedDate(datePublished string) (time.Time, error) {
 	return time.Time{}, nil
 }
 
-func processTitle(title string, a []schema.Audio) string {
-	// remove ' - Donwload' from title
-	title = strings.ReplaceAll(title, " – Download", "")
-
-	// remove 'comando.la' from title
-	title = strings.ReplaceAll(title, "comando.la", "")
-
-	// add audio ISO 639-2 code to title between ()
-	title = appendAudioISO639_2Code(title, a)
-
-	return title
-}
 func cleanComandoTitle(raw string) string {
 	s := raw
-	// Remove site prefix
 	s = regexp.MustCompile(`(?i)^comando\d*\.com\s*[-.]?\s*`).ReplaceAllString(s, "")
 	// Remove " - Download" suffix
 	s = regexp.MustCompile(`(?i)\s*[-–]\s*download$`).ReplaceAllString(s, "")

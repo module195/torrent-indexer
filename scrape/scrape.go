@@ -13,11 +13,14 @@ import (
 	"errors"
 	"math/rand"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/module195/torrent-indexer/netguard"
 )
 
 const (
@@ -112,7 +115,6 @@ func (g *Goscrape) connect() (net.Conn, uint64, error) {
 	defer g.Unlock()
 
 	if time.Since(g.session) > time.Minute {
-		// Get a new transaction ID
 		tid := g.transactionID()
 
 		// Prepare our outgoing UDP packet
@@ -136,7 +138,6 @@ func (g *Goscrape) connect() (net.Conn, uint64, error) {
 		for {
 			retries++
 
-			// Set a write deadline
 			if err = g.conn.SetWriteDeadline(time.Now().Add(g.timeout)); err != nil {
 				return nil, 0, err
 			}
@@ -149,7 +150,6 @@ func (g *Goscrape) connect() (net.Conn, uint64, error) {
 				return nil, 0, ErrRequest
 			}
 
-			// Set a read deadline
 			if err = g.conn.SetReadDeadline(time.Now().Add(g.timeout)); err != nil {
 				return nil, 0, err
 			}
@@ -210,14 +210,9 @@ func init() {
 	allowPrivateTrackers.Store(os.Getenv("TRACKER_SCRAPE_ALLOW_PRIVATE") == "true")
 }
 
-var cgnat = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
-
 func internalIP(ip net.IP) bool {
-	if ip4 := ip.To4(); ip4 != nil && (ip4[0] == 0 || cgnat.Contains(ip4)) {
-		return true
-	}
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() ||
-		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast()
+	addr, ok := netip.AddrFromSlice(ip)
+	return !ok || !netguard.IsPublic(addr)
 }
 
 func resolveTracker(hostport string, timeout time.Duration) (string, error) {
@@ -278,7 +273,6 @@ func (g *Goscrape) Scrape(infohash ...[]byte) ([]*ScrapeResult, error) {
 		return nil, err
 	}
 
-	// Get a new transaction ID
 	tid := g.transactionID()
 
 	// Prepare our outgoing UDP packet
@@ -308,12 +302,10 @@ func (g *Goscrape) Scrape(infohash ...[]byte) ([]*ScrapeResult, error) {
 	for {
 		retries++
 
-		// Set a write deadline
 		if err = conn.SetWriteDeadline(time.Now().Add(g.timeout)); err != nil {
 			return nil, err
 		}
 
-		// Send the packet to the tracker
 		n, err = conn.Write(buf)
 		if err != nil {
 			return nil, err
@@ -323,7 +315,6 @@ func (g *Goscrape) Scrape(infohash ...[]byte) ([]*ScrapeResult, error) {
 			return nil, ErrRequest
 		}
 
-		// Set a read deadline
 		if err = conn.SetReadDeadline(time.Now().Add(g.timeout)); err != nil {
 			return nil, err
 		}

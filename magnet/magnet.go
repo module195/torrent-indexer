@@ -21,9 +21,6 @@ const xtPrefix = "urn:btih:"
 
 const brokenXtPrefix = "urn3abtih:"
 
-// Deprecated: Use ParseMagnetUri.
-var ParseMagnetURI = ParseMagnetUri
-
 // ParseMagnetUri parses Magnet-formatted URIs into a Magnet instance
 func ParseMagnetUri(uri string) (m Magnet, err error) {
 	// Normaliza magnets malformados dos sites BR

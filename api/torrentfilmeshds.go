@@ -52,13 +52,6 @@ const (
 	tfhdsMaxLinkPHP = 64
 )
 
-var imdbQueryRegex = regexp.MustCompile(`^tt\d{7,8}$`)
-
-// isIMDBQuery checks if the query is an IMDB ID (e.g. "tt1234567")
-func isIMDBQuery(q string) bool {
-	return imdbQueryRegex.MatchString(strings.TrimSpace(q))
-}
-
 // tfhdsResultKey is the Redis key of the raw result of q on page ("" is "1").
 func tfhdsResultKey(q, page string) string {
 	if page == "" {
@@ -68,11 +61,10 @@ func tfhdsResultKey(q, page string) string {
 }
 
 // TorrentFilmesHDsCached reports whether the handler would answer query from
-// its own result cache, without scraping. This route has no respCache.Wrap, so
-// ResponseCache.Cached never finds it; /indexers/multi asks here instead.
+// its own result cache, without scraping (the cached hook of its capability).
 func (i *Indexer) TorrentFilmesHDsCached(ctx context.Context, query url.Values) bool {
 	q := query.Get("q")
-	if q == "" || isIMDBQuery(q) || i.redis == nil {
+	if _, isIMDb := IMDbIDFromQuery(q); q == "" || isIMDb || i.redis == nil {
 		return false
 	}
 	ok, err := i.redis.Exists(ctx, tfhdsResultKey(q, pageValue(query.Get("page"))))
@@ -81,25 +73,15 @@ func (i *Indexer) TorrentFilmesHDsCached(ctx context.Context, query url.Values) 
 
 func (i *Indexer) HandlerTorrentFilmesHDsIndexer(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
-	defer func() {
-		i.metrics.IndexerDuration.WithLabelValues("torrentfilmeshds").Observe(time.Since(start).Seconds())
-		i.metrics.IndexerRequests.WithLabelValues("torrentfilmeshds").Inc()
-	}()
+	defer i.observeIndexerRequest(torrentFilmesHDs.Label, start)
 
 	ctx := r.Context()
-	// this route has no respCache.Wrap, so nocache is honored here
+	// this route has its own cache instead of the response cache, so nocache is honored here
 	fresh := wantsFresh(r)
 	q := r.URL.Query().Get("q")
 	page := pageParam(r)
 	if page == "" {
 		page = "1"
-	}
-
-	// Skip IMDB queries - sites BR don't index by IMDB ID
-	if isIMDBQuery(q) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(Response{Results: []schema.IndexedTorrent{}, Count: 0})
-		return
 	}
 
 	// Chave de cache/singleflight: query + página.
@@ -144,7 +126,7 @@ func (i *Indexer) HandlerTorrentFilmesHDsIndexer(w http.ResponseWriter, r *http.
 		})
 		if err != nil {
 			logging.Error().Err(err).Str("q", q).Msg("Failed to fetch torrentfilmeshds")
-			i.writeTfhdsError(w, err)
+			i.writeIndexerError(w, torrentFilmesHDs.Label, err)
 			return
 		}
 		raw = v.([]byte)
@@ -158,7 +140,7 @@ func (i *Indexer) HandlerTorrentFilmesHDsIndexer(w http.ResponseWriter, r *http.
 	var resp Response
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		logging.Error().Err(err).Str("q", q).Msg("Failed to decode torrentfilmeshds result")
-		i.writeTfhdsError(w, err)
+		i.writeIndexerError(w, torrentFilmesHDs.Label, err)
 		return
 	}
 
@@ -168,30 +150,18 @@ func (i *Indexer) HandlerTorrentFilmesHDsIndexer(w http.ResponseWriter, r *http.
 	if !fetchedHere {
 		r = withoutSearchIndexing(r)
 	}
-	torrents := resp.Results
-	for _, processor := range i.postProcessors {
-		torrents = processor(i, r, torrents)
-	}
-	resp.Results = torrents
-	resp.Count = len(torrents)
+	resp.Results = i.postProcess(r, resp.Results)
+	resp.Count = len(resp.Results)
 
 	body, err := json.Marshal(resp)
 	if err != nil {
-		i.writeTfhdsError(w, err)
+		i.writeIndexerError(w, torrentFilmesHDs.Label, err)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Cache", cacheStatus)
 	_, _ = w.Write(body)
-}
-
-// writeTfhdsError answers with the same JSON error body as the other indexers.
-func (i *Indexer) writeTfhdsError(w http.ResponseWriter, err error) {
-	i.metrics.IndexerErrors.WithLabelValues("torrentfilmeshds").Inc()
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusInternalServerError)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 }
 
 // fetchTorrentFilmesHDs faz o trabalho pesado (busca + scrape) isolado do handler HTTP.
@@ -223,7 +193,7 @@ func (i *Indexer) fetchTorrentFilmesHDs(ctx context.Context, q, page string) (Re
 
 	// Fallback: se não achou nada e é uma busca, tenta queries simplificadas
 	if len(links) == 0 && q != "" && page == "1" {
-		for _, altQ := range buildTorrentFilmesHDsFallbackQueries(q) {
+		for _, altQ := range buildSmartFallbackQueries(q) {
 			altURL := torrentFilmesHDs.URL + torrentFilmesHDs.SearchURL + url.QueryEscape(altQ)
 			logging.Info().
 				Str("original_q", q).
@@ -266,12 +236,6 @@ func (i *Indexer) fetchTorrentFilmesHDs(ctx context.Context, q, page string) (Re
 	}, nil
 }
 
-// buildTorrentFilmesHDsFallbackQueries gera buscas alternativas quando a original falha.
-// Prioriza remoção de SxxEyy e não encurta abaixo de 3 palavras significativas.
-func buildTorrentFilmesHDsFallbackQueries(original string) []string {
-	return buildSmartFallbackQueries(original)
-}
-
 func extractTorrentFilmesHDsLinks(doc *goquery.Document) []string {
 	seen := make(map[string]bool)
 	var links []string
@@ -297,46 +261,6 @@ func extractTorrentFilmesHDsLinks(doc *goquery.Document) []string {
 	})
 
 	return links
-}
-
-// cleanTorrentFilmesHDsTitle limpa o dn= do magnet para um título legível.
-// Preserva tags com hífen (WEB-DL, DUAL-SF, etc.) e remove sufixo (brazilian).
-func cleanTorrentFilmesHDsTitle(raw string) string { //nolint:unused // ainda não chamado; mantido para uso futuro
-	if raw == "" {
-		return ""
-	}
-	s := raw
-
-	// Preserva tags conhecidas com hífen
-	knownHyphen := []string{"WEB-DL", "WEB-RIP", "BD-RIP", "BD-R", "HD-RIP", "HD-TV", "DUAL-AUDIO", "DUAL-SF", "MULTI-AUDIO", "CAM-RIP"}
-	placeholders := map[string]string{}
-	for i, tag := range knownHyphen {
-		ph := fmt.Sprintf("⟦%d⟧", i)
-		if strings.Contains(strings.ToUpper(s), tag) {
-			s = regexp.MustCompile(`(?i)`+regexp.QuoteMeta(tag)).ReplaceAllString(s, ph)
-			placeholders[ph] = tag
-		}
-	}
-
-	// Remove extensão de arquivo
-	s = regexp.MustCompile(`(?i)\.(mkv|mp4|avi|torrent)$`).ReplaceAllString(s, "")
-
-	// Limpa separadores
-	s = strings.ReplaceAll(s, ".", " ")
-	s = strings.ReplaceAll(s, "_", " ")
-	s = strings.ReplaceAll(s, "-", " ")
-	s = regexp.MustCompile(`\s+`).ReplaceAllString(s, " ")
-	s = strings.TrimSpace(s)
-
-	// Restaura tags com hífen
-	for ph, tag := range placeholders {
-		s = strings.ReplaceAll(s, ph, tag)
-	}
-
-	// Remove sufixo (brazilian)
-	s = regexp.MustCompile(`(?i)\s*\(brazilian\)\s*$`).ReplaceAllString(s, "")
-
-	return strings.TrimSpace(s)
 }
 
 func getTorrentsTorrentFilmesHDs(ctx context.Context, i *Indexer, link string) ([]schema.IndexedTorrent, error) {
@@ -381,13 +305,13 @@ func getTorrentsTorrentFilmesHDs(ctx context.Context, i *Indexer, link string) (
 	// 1. Links diretos
 	doc.Find("a[href*='imdb.com/title']").Each(func(_ int, s *goquery.Selection) {
 		href, _ := s.Attr("href")
-		if m := regexp.MustCompile(`tt\d+`).FindString(href); m != "" {
+		if m := reIMDbIDInText.FindString(href); m != "" {
 			imdbLink = m
 		}
 	})
 	// 2. Padrão ttXXXXXXX no texto
 	if imdbLink == "" {
-		if m := regexp.MustCompile(`tt\d{7,8}`).FindString(doc.Text()); m != "" {
+		if m := reIMDbIDInText.FindString(doc.Text()); m != "" {
 			imdbLink = m
 		}
 	}
@@ -457,50 +381,37 @@ func getTorrentsTorrentFilmesHDs(ctx context.Context, i *Indexer, link string) (
 	}
 
 	date := getPublishedDateFromMeta(doc)
-	var indexedTorrents []schema.IndexedTorrent
-	var chanIndexedTorrent = make(chan schema.IndexedTorrent)
-
-	for it, magnetLink := range magnetLinks {
-		go func(it int, magnetLink string) {
-			var pageSize string
-			if len(size) == len(magnetLinks) {
-				pageSize = size[it]
-			}
-			rel, ok := buildTorrentFilmesHDsRelease(title, magnetLink, labels[magnetLink], audio, pageSize)
-			if !ok {
-				chanIndexedTorrent <- schema.IndexedTorrent{}
-				return
-			}
-
-			peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, rel.infoHash, rel.trackers)
-			if err != nil {
-				peer, seed = 0, 0
-			}
-
-			chanIndexedTorrent <- schema.IndexedTorrent{
-				Title:         rel.title,
-				OriginalTitle: processTitle(title, rel.audio),
-				Details:       link,
-				Year:          year,
-				IMDB:          imdbLink,
-				Audio:         rel.audio,
-				MagnetLink:    rel.magnet,
-				Date:          date,
-				InfoHash:      rel.infoHash,
-				Trackers:      rel.trackers,
-				LeechCount:    peer,
-				SeedCount:     seed,
-				Size:          rel.size,
-			}
-		}(it, magnetLink)
-	}
-
-	for i := 0; i < len(magnetLinks); i++ {
-		it := <-chanIndexedTorrent
-		if it.InfoHash != "" {
-			indexedTorrents = append(indexedTorrents, it)
+	indexedTorrents := buildEach(torrentFilmesHDs.Label, magnetLinks, func(it int, magnetLink string) (schema.IndexedTorrent, bool) {
+		var pageSize string
+		if len(size) == len(magnetLinks) {
+			pageSize = size[it]
 		}
-	}
+		rel, ok := buildTorrentFilmesHDsRelease(title, magnetLink, labels[magnetLink], audio, pageSize)
+		if !ok {
+			return schema.IndexedTorrent{}, false
+		}
+
+		peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, rel.infoHash, rel.trackers)
+		if err != nil {
+			peer, seed = 0, 0
+		}
+
+		return schema.IndexedTorrent{
+			Title:         rel.title,
+			OriginalTitle: processTitle(title, rel.audio),
+			Details:       link,
+			Year:          year,
+			IMDB:          imdbLink,
+			Audio:         rel.audio,
+			MagnetLink:    rel.magnet,
+			Date:          date,
+			InfoHash:      rel.infoHash,
+			Trackers:      rel.trackers,
+			LeechCount:    peer,
+			SeedCount:     seed,
+			Size:          rel.size,
+		}, rel.infoHash != ""
+	})
 
 	return indexedTorrents, nil
 }
@@ -515,12 +426,6 @@ var (
 const (
 	tfhdsIMDBCacheTTL     = 7 * 24 * time.Hour
 	tfhdsIMDBMissCacheTTL = 24 * time.Hour
-)
-
-// URLs das APIs de título; variáveis para os testes.
-var (
-	tfhdsOMDbURL   = "https://www.omdbapi.com/"
-	tfhdsTVmazeURL = "https://api.tvmaze.com/singlesearch/shows"
 )
 
 // torrentFilmesHDsIMDB acha o IMDb de uma página pelo título e pelo ano. Só aceita
@@ -550,98 +455,6 @@ func (i *Indexer) torrentFilmesHDsIMDB(ctx context.Context, name, year string, s
 		}
 	}
 	return link
-}
-
-// lookupIMDBByTitleAndYear consulta o OMDb (e o TVmaze, para séries) e só aceita
-// um resultado com o mesmo título e um ano compatível.
-func lookupIMDBByTitleAndYear(ctx context.Context, name, year string, series bool) string {
-	y, err := strconv.Atoi(year)
-	if err != nil {
-		return ""
-	}
-	client := &http.Client{Timeout: 5 * time.Second}
-	get := func(u string, out any) bool {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-		if err != nil {
-			return false
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return false
-		}
-		defer resp.Body.Close()
-		return resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(out) == nil
-	}
-
-	q := url.Values{"t": {name}, "apikey": {"trilogy"}}
-	if series {
-		q.Set("type", "series")
-	} else {
-		q.Set("type", "movie")
-		q.Set("y", year)
-	}
-	var omdb struct {
-		IMDBID string `json:"imdbID"`
-		Title  string `json:"Title"`
-		Year   string `json:"Year"`
-	}
-	if get(tfhdsOMDbURL+"?"+q.Encode(), &omdb) && omdb.IMDBID != "" &&
-		sameTitle(omdb.Title, name) && yearFits(omdb.Year, y, series) {
-		return "https://www.imdb.com/title/" + omdb.IMDBID + "/"
-	}
-
-	if series {
-		var tv struct {
-			Name      string `json:"name"`
-			Premiered string `json:"premiered"`
-			Ended     string `json:"ended"`
-			Externals struct {
-				IMDB string `json:"imdb"`
-			} `json:"externals"`
-		}
-		if get(tfhdsTVmazeURL+"?q="+url.QueryEscape(name), &tv) && tv.Externals.IMDB != "" &&
-			sameTitle(tv.Name, name) && yearFits(firstN(tv.Premiered, 4)+"–"+firstN(tv.Ended, 4), y, true) {
-			return "https://www.imdb.com/title/" + tv.Externals.IMDB + "/"
-		}
-	}
-	return ""
-}
-
-// sameTitle compara títulos sem acento, caixa e pontuação.
-func sameTitle(a, b string) bool {
-	norm := func(s string) string {
-		return strings.TrimSpace(reNonAlphanumeric.ReplaceAllString(normalizeForMatch(s), " "))
-	}
-	return norm(a) != "" && norm(a) == norm(b)
-}
-
-// yearFits diz se o ano do OMDb ("2016", "2021–", "2021–2023") serve para o ano da
-// página. Filme: mesmo ano, com 1 de folga (estreia no Brasil). Série: no ar naquele ano.
-func yearFits(omdbYear string, y int, series bool) bool {
-	parts := strings.SplitN(strings.ReplaceAll(omdbYear, "-", "–"), "–", 2)
-	start, err := strconv.Atoi(strings.TrimSpace(parts[0]))
-	if err != nil {
-		return false
-	}
-	if !series {
-		return start >= y-1 && start <= y+1
-	}
-	if start > y {
-		return false
-	}
-	if len(parts) == 2 {
-		if end, err := strconv.Atoi(strings.TrimSpace(parts[1])); err == nil && end < y {
-			return false
-		}
-	}
-	return true
-}
-
-func firstN(s string, n int) string {
-	if len(s) < n {
-		return s
-	}
-	return s[:n]
 }
 
 // tfhdsRelease é o que a página diz de um magnet, antes do scrape de seeders.
@@ -737,32 +550,6 @@ func buildTorrentFilmesHDsRelease(pageTitle, magnetLink, label string, pageAudio
 var reMagnetDN = regexp.MustCompile(`(?i)[?&]dn=([^&]+)`)
 
 var magnetRegex = regexp.MustCompile(`magnet:\?[^\"'\s<>]+`)
-
-func normalizeMagnet(mag string) string {
-	mag = strings.TrimSpace(mag)
-	// Decodifica entidades HTML (necessário para extrair dn= e xl=)
-	mag = strings.ReplaceAll(mag, "&amp;", "&")
-	mag = strings.ReplaceAll(mag, "&#38;", "&")
-	mag = strings.ReplaceAll(mag, "&#038;", "&")
-	mag = strings.ReplaceAll(mag, "\n", "")
-	mag = strings.ReplaceAll(mag, "\r", "")
-	// Fix missing colon in urn:btih: (goquery strips it)
-	mag = regexp.MustCompile(`xt=urnbtih`).ReplaceAllString(mag, "xt=urn:btih:")
-	mag = regexp.MustCompile(`xt=urn:btih([^:])`).ReplaceAllString(mag, "xt=urn:btih:$1")
-	// o site publica trackers sem "://", ":" e "/" ("udptracker.opentrackr.org1337announce")
-	mag = reMangledTracker.ReplaceAllString(mag, "$1$2://$3:$4/announce")
-	// o tradutor automático do site troca "announce" por "anunciar" em alguns trackers
-	mag = reTranslatedAnnounce.ReplaceAllString(mag, "${1}announce$2")
-	return mag
-}
-
-// reTranslatedAnnounce casa o "anunciar" no fim do caminho de um tracker,
-// com a barra literal ou codificada (%2F).
-var reTranslatedAnnounce = regexp.MustCompile(`(?i)(/|%2F)anunciar(&|$)`)
-
-// reMangledTracker casa um tr= sem pontuação: protocolo, host (termina em letra),
-// porta e "announce" colados.
-var reMangledTracker = regexp.MustCompile(`(?i)([?&]tr=)(udp|https?)([a-z0-9][a-z0-9.-]*\.[a-z]{2,})(\d{2,5})announce\b`)
 
 // collectLinkPHP returns the distinct link.php hrefs of a detail page (at most
 // tfhdsMaxLinkPHP, in page order) and the label of each one's first anchor.
@@ -860,20 +647,6 @@ func audioFromButtonLabel(label string) []schema.Audio {
 	}
 	// "Legendado" não diz o idioma original (pode ser coreano, japonês...): fica com o dn
 	return nil
-}
-
-// sizeFromButtonLabel devolve o tamanho escrito no rótulo do botão ("7.49 GB"),
-// ou "" se o rótulo não tiver exatamente um.
-func sizeFromButtonLabel(label string) string {
-	if sizes := findSizesFromText(label); len(sizes) == 1 {
-		return sizes[0]
-	}
-	return ""
-}
-
-// isGluedRelease reporta um dn sem separadores em volta do SxxEyy.
-func isGluedRelease(title string) bool {
-	return reGluedMarkerBefore.MatchString(title) || reGluedMarkerAfter.MatchString(title)
 }
 
 // releaseFromButtonLabel monta um nome de release a partir do título da página

@@ -199,9 +199,9 @@ func Test_lookupIMDBByTitleAndYear(t *testing.T) {
 		_, _ = w.Write([]byte(`{"name":"Outra Série","premiered":"2020-01-01","externals":{"imdb":"tt9999999"}}`))
 	}))
 	defer tvmaze.Close()
-	oldOMDb, oldTV := tfhdsOMDbURL, tfhdsTVmazeURL
-	tfhdsOMDbURL, tfhdsTVmazeURL = omdb.URL+"/", tvmaze.URL
-	defer func() { tfhdsOMDbURL, tfhdsTVmazeURL = oldOMDb, oldTV }()
+	oldOMDb, oldTV := omdbAPIURL, tvmazeAPIURL
+	omdbAPIURL, tvmazeAPIURL = omdb.URL+"/", tvmaze.URL
+	defer func() { omdbAPIURL, tvmazeAPIURL = oldOMDb, oldTV }()
 
 	cases := []struct {
 		name, year string

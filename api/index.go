@@ -96,7 +96,6 @@ func HandlerIndex(w http.ResponseWriter, r *http.Request) {
 		"episode":        "filter by episode (e.g. 10): with season, keeps S04E10, S04E08-E10 and season 4 packs; alone, only explicit episodes",
 	}
 
-	// Define structs for ordered JSON output
 	type EndpointDetail struct {
 		Method      string                 `json:"method"`
 		Description string                 `json:"description"`
@@ -121,20 +120,9 @@ func HandlerIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	err := json.NewEncoder(w).Encode(RootResponse{
-		Time:  currentTime,
-		Build: consts.GetBuildInfo(),
-		IndexerNames: []string{
-			// same order as ActiveIndexers (primaries, secondary, reserves)
-			"bludv_ru",
-			"rede_torrent",
-			"starck-filmes",
-			"betor",
-			"torrentfilmeshds",
-			"torrent-dos-filmes",
-			"comando_torrents",
-			"baixarapido",
-			// disabled: via_filmes, bludv, filme_torrent, vaca_torrent
-		},
+		Time:         currentTime,
+		Build:        consts.GetBuildInfo(),
+		IndexerNames: IndexerNames(),
 		Endpoints: Endpoints{
 			IndexerGeneric: []EndpointDetail{
 				{

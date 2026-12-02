@@ -351,7 +351,7 @@ func compactTorrentDocument(t schema.IndexedTorrent) map[string]any {
 	}
 	// the bare ID (tt1234567), filterable: /search by IMDb filters on it
 	// instead of matching the link as text
-	if id := reIMDbIDInLink.FindString(strings.ToLower(t.IMDB)); id != "" {
+	if id := reIMDbIDInText.FindString(strings.ToLower(t.IMDB)); id != "" {
 		doc["imdb_id"] = id
 	}
 	return doc
@@ -370,7 +370,7 @@ var betorDumpJunk = map[string]bool{
 func betorDumpWords(name string) []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, w := range strings.Fields(normalizeForMatchBetor(strings.NewReplacer(".", " ", "-", " ", "_", " ").Replace(name))) {
+	for _, w := range strings.Fields(normalizeWords(strings.NewReplacer(".", " ", "-", " ", "_", " ").Replace(name))) {
 		if len(w) < 4 || betorDumpJunk[w] || seen[w] || strings.ContainsAny(w, "0123456789") {
 			continue
 		}

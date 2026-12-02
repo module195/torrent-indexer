@@ -25,9 +25,6 @@ const (
 	multiDefaultDeadline = 8 * time.Second
 	multiMinDeadline     = 500 * time.Millisecond
 	multiMaxDeadline     = 60 * time.Second
-	// multiCallTimeout bounds a sub-call that outlives the deadline. It keeps
-	// running detached so its result still reaches the response cache.
-	multiCallTimeout = 2 * time.Minute
 	// multiBackgroundWait is how long a call still queued at the deadline
 	// keeps waiting for a free slot to run in the background (only when the
 	// response cache is on, so its result is reused); then it is dropped.
@@ -43,8 +40,9 @@ var (
 	multiGlobal     = positiveEnvInt("MULTI_GLOBAL_CONCURRENCY", 32)
 )
 
+// positiveEnvInt is utils.EnvInt where zero or less also keeps def.
 func positiveEnvInt(name string, def int) int {
-	if n, err := strconv.Atoi(utils.GetEnvOrDefault(name, "")); err == nil && n > 0 {
+	if n := utils.EnvInt(name, def); n > 0 {
 		return n
 	}
 	return def
@@ -167,12 +165,6 @@ type multiResult struct {
 	idx      int
 	call     multiCall
 	torrents []schema.IndexedTorrent
-}
-
-func writeJSONError(w http.ResponseWriter, status int, msg string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
 
 func (h *MultiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -361,7 +353,7 @@ func (h *MultiHandler) dispatch(deadlineCtx context.Context, base *http.Request,
 			j := jobs[i]
 			if j.cached {
 				// a cache replay: no slot, so late runs of this site (holding
-				// its slots for up to multiCallTimeout) can't keep it out. If
+				// its slots for up to detachedRunTimeout) can't keep it out. If
 				// the entry expires between the probe and the run, this one
 				// run goes past the limiter.
 				running[i].Store(true)
@@ -466,7 +458,7 @@ func multiSubQuery(forward url.Values, q string) url.Values {
 
 // runMultiCall runs one indexer handler for q and decodes its JSON.
 func runMultiCall(base *http.Request, j multiJob, forward url.Values) multiResult {
-	ctx, cancel := context.WithTimeout(base.Context(), multiCallTimeout)
+	ctx, cancel := context.WithTimeout(base.Context(), detachedRunTimeout)
 	defer cancel()
 
 	vals := multiSubQuery(forward, j.q)

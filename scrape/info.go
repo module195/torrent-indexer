@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -82,12 +80,9 @@ var (
 // scrape (S-02, security audit 2026-11-09).
 var maxMagnetTrackers = 20
 
+// envInt is utils.EnvInt with 0 (no limit) for unset, invalid or negative.
 func envInt(name string) int {
-	n, err := strconv.Atoi(os.Getenv(name))
-	if err != nil || n < 0 {
-		return 0
-	}
-	return n
+	return max(utils.EnvInt(name, 0), 0)
 }
 
 func newSemaphore(n int) chan struct{} {

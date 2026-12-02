@@ -48,12 +48,7 @@ const (
 
 // baixarApidoBudget é o tempo que o indexer gasta abrindo páginas antes de
 // responder com o que já tem; o multi corta em 8 s por padrão.
-var baixarApidoBudget = func() time.Duration {
-	if ms, err := strconv.Atoi(utils.GetEnvOrDefault("INDEXER_BAIXARAPIDO_BUDGET_MS", "7000")); err == nil && ms > 0 {
-		return time.Duration(ms) * time.Millisecond
-	}
-	return 7 * time.Second
-}()
+var baixarApidoBudget = time.Duration(positiveEnvInt("INDEXER_BAIXARAPIDO_BUDGET_MS", 7000)) * time.Millisecond
 
 // Regexes do baixarapido, compiladas uma vez.
 var (
@@ -67,8 +62,6 @@ var (
 	reBATorrentSuffix = regexp.MustCompile(`(?i)\s*torrent.*$`)
 	reBAYearInParens  = regexp.MustCompile(`\((\d{4})\)`)
 	reBAPageCount     = regexp.MustCompile(`(?i)P[aá]gina\s+\d+\s+de\s+(\d+)`)
-	reBANonAlnum      = regexp.MustCompile(`[^a-z0-9]+`)
-	reBAIMDbID        = regexp.MustCompile(`tt\d{7,8}`)
 	reBAResolution    = regexp.MustCompile(`(?i)\b(\d{3,4}p)\b`)
 	reBAHasResolution = regexp.MustCompile(`(?i)\d{3,4}p`)
 	reBA4K            = regexp.MustCompile(`(?i)\b(2160p|4k|uhd)\b`)
@@ -200,10 +193,7 @@ func baixarApidoSearchURL(baseURL, term, page string) string {
 func (i *Indexer) HandlerBaixarApidoIndexer(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	metadata := baixarapido
-	defer func() {
-		i.metrics.IndexerDuration.WithLabelValues(metadata.Label).Observe(time.Since(start).Seconds())
-		i.metrics.IndexerRequests.WithLabelValues(metadata.Label).Inc()
-	}()
+	defer i.observeIndexerRequest(metadata.Label, start)
 
 	ctx := r.Context()
 	q := r.URL.Query().Get("q")
@@ -233,10 +223,7 @@ func (i *Indexer) HandlerBaixarApidoIndexer(w http.ResponseWriter, r *http.Reque
 	doc, err := getListingDocument(ctx, i, targetURL, baixarapido.URL)
 	if err != nil {
 		logging.Error().Err(err).Str("url", targetURL).Msg("Failed to get document")
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
-		i.metrics.IndexerErrors.WithLabelValues(metadata.Label).Inc()
+		i.writeIndexerError(w, metadata.Label, err)
 		return
 	}
 
@@ -308,21 +295,7 @@ func (i *Indexer) HandlerBaixarApidoIndexer(w http.ResponseWriter, r *http.Reque
 	})
 
 	// Temporada/episódio tirados da query viram filtro (o FilterBy já sabe ler).
-	pr := withSeasonEpisodeParams(r, bq.season, bq.episode)
-
-	// Aplica post-processors (similarity, etc)
-	postProcessedTorrents := allTorrents
-	for _, processor := range i.postProcessors {
-		postProcessedTorrents = processor(i, pr, postProcessedTorrents)
-	}
-
-	resp := Response{
-		Count:        len(postProcessedTorrents),
-		IndexedCount: len(allTorrents),
-		Results:      postProcessedTorrents,
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
+	i.writeIndexerResults(w, withSeasonEpisodeParams(r, bq.season, bq.episode), allTorrents)
 }
 
 // withSeasonEpisodeParams devolve r com season/episode da query quando quem
@@ -413,7 +386,7 @@ func dedupBaixarApidoEntries(entries []baixarApidoEntry) []baixarApidoEntry {
 
 // baixarApidoWords normaliza para comparar nomes: minúsculas, sem acento, sem pontuação.
 func baixarApidoWords(s string) string {
-	return " " + strings.TrimSpace(reBANonAlnum.ReplaceAllString(normalizeForMatch(s), " ")) + " "
+	return " " + normalizeWords(s) + " "
 }
 
 // rankBaixarApidoEntries põe na frente os resultados cujo nome tem todas as
@@ -697,7 +670,7 @@ func readBaixarApidoPageMeta(doc *goquery.Document) baixarApidoPageMeta {
 		if movie.Type != "Movie" && movie.Type != "TVSeries" {
 			return true
 		}
-		meta.imdb = reBAIMDbID.FindString(fmt.Sprint(nilToEmpty(movie.SameAs)))
+		meta.imdb = reIMDbIDInText.FindString(fmt.Sprint(nilToEmpty(movie.SameAs)))
 		if y := reBAYear.FindString(fmt.Sprint(nilToEmpty(movie.CopyrightYear))); y != "" {
 			meta.year = y
 		}
@@ -705,7 +678,7 @@ func readBaixarApidoPageMeta(doc *goquery.Document) baixarApidoPageMeta {
 	})
 	if meta.imdb == "" {
 		doc.Find(`meta[itemprop="sameAs"]`).EachWithBreak(func(_ int, s *goquery.Selection) bool {
-			meta.imdb = reBAIMDbID.FindString(s.AttrOr("content", ""))
+			meta.imdb = reIMDbIDInText.FindString(s.AttrOr("content", ""))
 			return meta.imdb == ""
 		})
 	}
@@ -808,7 +781,7 @@ func parseBaixarApidoPage(doc *goquery.Document, link string) ([]schema.IndexedT
 	// IMDB: sameAs da página; OMDb/TVmaze só se ela não tiver
 	imdb := meta.imdb
 	if imdb == "" {
-		imdb = reBAIMDbID.FindString(bodyText)
+		imdb = reIMDbIDInText.FindString(bodyText)
 	}
 	if imdb == "" && h1 != "" {
 		// Série: o nome sem "- 2ª Temporada" e sem ano (o da temporada não
@@ -831,7 +804,7 @@ func parseBaixarApidoPage(doc *goquery.Document, link string) ([]schema.IndexedT
 		label := strings.TrimSpace(s.Text())
 		switch {
 		case strings.EqualFold(label, "Idioma:"):
-			lang := normalizeAccents(strings.ToLower(strings.TrimSpace(s.Next().Text())))
+			lang := normalizeForMatch(strings.TrimSpace(s.Next().Text()))
 			if strings.Contains(lang, "portugu") || strings.Contains(lang, "dual") {
 				audio = append(audio, schema.AudioPortuguese)
 			}
@@ -848,7 +821,7 @@ func parseBaixarApidoPage(doc *goquery.Document, link string) ([]schema.IndexedT
 	})
 	if len(audio) == 0 {
 		// Sem ficha: palavras soltas na página
-		allTextNorm := normalizeAccents(strings.ToLower(h1 + " " + bodyText))
+		allTextNorm := normalizeForMatch(h1 + " " + bodyText)
 		if strings.Contains(allTextNorm, "legendado") || strings.Contains(allTextNorm, "english") {
 			audio = append(audio, schema.AudioEnglish)
 		}
@@ -864,7 +837,6 @@ func parseBaixarApidoPage(doc *goquery.Document, link string) ([]schema.IndexedT
 		size = sizes[0]
 	}
 
-	// Date
 	date := getPublishedDateFromMeta(doc)
 
 	magnets := readBaixarApidoMagnets(doc)
@@ -953,20 +925,6 @@ func parseBaixarApidoPage(doc *goquery.Document, link string) ([]schema.IndexedT
 	return results, nil
 }
 
-// normalizeAccents remove acentos para comparação
-func normalizeAccents(s string) string {
-	return baixarApidoAccents.Replace(s)
-}
-
-var baixarApidoAccents = strings.NewReplacer(
-	"á", "a", "à", "a", "ã", "a", "â", "a",
-	"é", "e", "ê", "e", "í", "i", "ó", "o", "ô", "o", "õ", "o",
-	"ú", "u", "ç", "c",
-	"Á", "A", "À", "A", "Ã", "A", "Â", "A",
-	"É", "E", "Ê", "E", "Í", "I", "Ó", "O", "Ô", "O", "Õ", "O",
-	"Ú", "U", "Ç", "C",
-)
-
 // sizeNearMagnet returns the size written on a magnet's button: in the link
 // itself or in the closest element around it that names exactly one size.
 // An element naming several sizes holds other releases too, so the search
@@ -1008,7 +966,6 @@ func cleanBaixarApidoTitle(raw string) string {
 	}
 	s := stripBaixarApidoTagBlock(html.UnescapeString(raw))
 
-	// Remove extensão
 	s = reBAExtension.ReplaceAllString(s, "")
 
 	// Normaliza pontos, underscores e +
@@ -1022,7 +979,6 @@ func cleanBaixarApidoTitle(raw string) string {
 	// Padrão genérico: remove qualquer "*TORRENT COM" ou "*TORRENTS COM" no início
 	s = reBAGenericPrefix.ReplaceAllString(s, "")
 
-	// Remove [UNSAFE]
 	s = reBAUnsafe.ReplaceAllString(s, "")
 
 	// Remove "EPISODIO XX" no início
