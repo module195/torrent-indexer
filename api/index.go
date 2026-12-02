@@ -121,19 +121,9 @@ func HandlerIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	err := json.NewEncoder(w).Encode(RootResponse{
-		Time:  currentTime,
-		Build: consts.GetBuildInfo(),
-		IndexerNames: []string{
-			// same order as ActiveIndexers (primaries, secondary, reserves)
-			"bludv_ru",
-			"rede_torrent",
-			"starck-filmes",
-			"betor",
-			"torrentfilmeshds",
-			"torrent-dos-filmes",
-			"comando_torrents",
-			"baixarapido",
-		},
+		Time:         currentTime,
+		Build:        consts.GetBuildInfo(),
+		IndexerNames: IndexerNames(),
 		Endpoints: Endpoints{
 			IndexerGeneric: []EndpointDetail{
 				{

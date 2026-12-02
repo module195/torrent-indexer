@@ -42,17 +42,6 @@ func (i *Indexer) HandlerBetorIndexer(w http.ResponseWriter, r *http.Request) {
 
 	imdbID, isIMDb := IMDbIDFromQuery(q)
 
-	// Bloqueia buscas por texto — só permite IMDB ID
-	if q != "" && !isIMDb {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(Response{
-			Results:      []schema.IndexedTorrent{},
-			Count:        0,
-			IndexedCount: 0,
-		})
-		return
-	}
-
 	// Monta a URL
 	if isIMDb {
 		// Página dedicada por IMDb (mais estável e precisa)

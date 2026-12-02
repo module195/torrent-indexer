@@ -34,10 +34,8 @@ Copie a estrutura de um indexer parecido (`rede_torrent.go` é o mais completo):
 
 ## 5. Registrar
 
-1. `main.go`: entrada em `indexerRoutes` com `respCache.Wrap("<nome>", stats.Track("<nome>", indexers.Handler<Nome>Indexer))`.
-2. `api/capabilities.go`: entrada em `ActiveIndexers` com `SupportsText`/`SupportsIMDb` e `Tier` (primary/secondary/reserve + `ReserveFor`). Sem isso ele não aparece no `/sources` nem no `/indexers/multi`.
-3. `api/index.go`: nome em `IndexerNames`, na mesma ordem de `ActiveIndexers`.
-4. README: lista "Supported sites" e, se mudou tier, a seção do `/indexers/multi`.
+1. `api/capabilities.go`: uma entrada em `ActiveIndexers` com `SupportsText`/`SupportsIMDb`, `Tier` (primary/secondary/reserve + `ReserveFor`) e `handle: (*Indexer).Handler<Nome>Indexer`. É o único registro: rota, cache de resposta, `stats.Track`, filtro de consulta (IMDb/texto), `indexer_names`, `/sources` e `/indexers/multi` saem dele.
+2. README: lista "Supported sites" e, se mudou tier, a seção do `/indexers/multi`.
 
 ## 6. Validar na stack
 

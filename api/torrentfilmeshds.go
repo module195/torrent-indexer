@@ -61,8 +61,7 @@ func tfhdsResultKey(q, page string) string {
 }
 
 // TorrentFilmesHDsCached reports whether the handler would answer query from
-// its own result cache, without scraping. This route has no respCache.Wrap, so
-// ResponseCache.Cached never finds it; /indexers/multi asks here instead.
+// its own result cache, without scraping (the cached hook of its capability).
 func (i *Indexer) TorrentFilmesHDsCached(ctx context.Context, query url.Values) bool {
 	q := query.Get("q")
 	if _, isIMDb := IMDbIDFromQuery(q); q == "" || isIMDb || i.redis == nil {
@@ -80,19 +79,12 @@ func (i *Indexer) HandlerTorrentFilmesHDsIndexer(w http.ResponseWriter, r *http.
 	}()
 
 	ctx := r.Context()
-	// this route has no respCache.Wrap, so nocache is honored here
+	// this route has its own cache instead of the response cache, so nocache is honored here
 	fresh := wantsFresh(r)
 	q := r.URL.Query().Get("q")
 	page := pageParam(r)
 	if page == "" {
 		page = "1"
-	}
-
-	// Skip IMDB queries - sites BR don't index by IMDB ID
-	if _, isIMDb := IMDbIDFromQuery(q); isIMDb {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(Response{Results: []schema.IndexedTorrent{}, Count: 0})
-		return
 	}
 
 	// Chave de cache/singleflight: query + página.

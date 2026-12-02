@@ -192,13 +192,13 @@ func (rc *ResponseCache) Cached(ctx context.Context, label string, q url.Values)
 	return err == nil && ok
 }
 
-// MultiCacheProbe is the CacheProbe of /indexers/multi. torrentfilmeshds
-// keeps its own result cache (its route has no Wrap), so it is asked directly;
-// the other indexers go through rc, which may be nil (response cache off).
+// MultiCacheProbe is the CacheProbe of /indexers/multi. An indexer with its
+// own result cache is asked directly; the others go through rc, which may be
+// nil (response cache off).
 func MultiCacheProbe(rc *ResponseCache, i *Indexer) func(ctx context.Context, indexer string, q url.Values) bool {
 	return func(ctx context.Context, indexer string, q url.Values) bool {
-		if indexer == "torrentfilmeshds" {
-			return i.TorrentFilmesHDsCached(ctx, q)
+		if c, ok := capabilityFor(indexer); ok && c.cached != nil {
+			return c.cached(i, ctx, q)
 		}
 		return rc.Cached(ctx, indexer, q)
 	}

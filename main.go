@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"strings"
 	"time"
 
 	handler "github.com/module195/torrent-indexer/api"
@@ -26,22 +25,6 @@ import (
 
 // defaultBetorDumpURL is used when BETOR_DUMP=true and BETOR_DUMP_URL is empty.
 const defaultBetorDumpURL = "https://catalogo-data.betor.top/items.json"
-
-// indexerSupportsIMDb reports whether path is /indexers/<name> of an indexer
-// whose capability accepts IMDb IDs.
-func indexerSupportsIMDb(path string) bool {
-	name, ok := strings.CutPrefix(path, "/indexers/")
-	if !ok {
-		return false
-	}
-	name = strings.TrimSuffix(name, "/")
-	for _, c := range handler.ActiveIndexers {
-		if c.Name == name {
-			return c.SupportsIMDb
-		}
-	}
-	return false
-}
 
 // maxQueryBytes caps each q value. Real titles are far shorter; without a cap
 // a q near the 1 MiB request-line limit was scored against every result by
@@ -67,37 +50,6 @@ func limitQueryMiddleware(next http.Handler) http.Handler {
 				})
 				return
 			}
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// skipIMDBQueryMiddleware returns empty results for IMDB ID queries.
-// Brazilian torrent sites don't support IMDB search, so we skip these
-// queries to avoid unnecessary FlareSolverr requests.
-// Exceptions: the indexers whose capability says they support IMDb (betor,
-// bludv_ru), and /search, which looks the ID up in the imdb field of the
-// Meilisearch index, so we let those requests through.
-func skipIMDBQueryMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Libera os indexers que aceitam IMDb (veja handler.ActiveIndexers), o
-		// /indexers/multi, que aplica as mesmas regras por indexer, e o
-		// /search, que busca o ID no campo imdb do Meilisearch
-		if indexerSupportsIMDb(r.URL.Path) || r.URL.Path == "/indexers/multi" || r.URL.Path == "/search" {
-			next.ServeHTTP(w, r)
-			return
-		}
-
-		if _, isIMDb := handler.IMDbIDFromQuery(r.URL.Query().Get("q")); isIMDb {
-			w.Header().Set("Content-Type", "application/json")
-			if strings.HasPrefix(r.URL.Path, "/indexers/") {
-				w.Header().Set("X-Cache", "BYPASS")
-			}
-			_ = json.NewEncoder(w).Encode(map[string]interface{}{
-				"results": []interface{}{},
-				"count":   0,
-			})
-			return
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -239,31 +191,17 @@ func main() {
 
 	// Phase 3: per-indexer health/latency for /sources?v=2 (in-memory only)
 	stats := handler.NewIndexerStats()
-	indexerRoutes := map[string]http.HandlerFunc{
-		"baixarapido":        respCache.Wrap("baixarapido", stats.Track("baixarapido", indexers.HandlerBaixarApidoIndexer)),
-		"comando_torrents":   respCache.Wrap("comando_torrents", stats.Track("comando_torrents", indexers.HandlerComandoIndexer)),
-		"rede_torrent":       respCache.Wrap("rede_torrent", stats.Track("rede_torrent", indexers.HandlerRedeTorrentIndexer)),
-		"starck-filmes":      respCache.Wrap("starck-filmes", stats.Track("starck-filmes", indexers.HandlerStarckFilmesIndexer)),
-		"torrent-dos-filmes": respCache.Wrap("torrent-dos-filmes", stats.Track("torrent-dos-filmes", indexers.HandlerTorrentDosFilmesIndexer)),
-		// torrentfilmeshds has its own cache and sets X-Cache itself (BYPASS stays on errors)
-		"torrentfilmeshds": handler.WithXCacheBypass(stats.Track("torrentfilmeshds", indexers.HandlerTorrentFilmesHDsIndexer)),
-		"bludv_ru":         respCache.Wrap("bludv_ru", stats.Track("bludv_ru", indexers.HandlerBludvRuIndexer)),
-		"betor":            respCache.Wrap("betor", stats.Track("betor", indexers.HandlerBetorIndexer)),
-	}
-	for _, c := range handler.ActiveIndexers {
-		if indexerRoutes[c.Name] == nil {
-			logging.Fatal().Str("indexer", c.Name).Msg("Active indexer has no route")
-		}
-	}
+	indexerRoutes := handler.IndexerRoutes(indexers, respCache, stats)
 
 	indexerMux.HandleFunc("/", handler.HandlerIndex)
 	for name, h := range indexerRoutes {
 		indexerMux.HandleFunc("/indexers/"+name, h)
 	}
-	indexerMux.HandleFunc("/indexers/manual", handler.WithXCacheBypass(indexers.HandlerManualIndexer))
+	indexerMux.HandleFunc("/indexers/manual", handler.SkipUnsupportedQuery(
+		handler.IndexerCapability{Name: "manual", SupportsText: true},
+		handler.WithXCacheBypass(indexers.HandlerManualIndexer)))
 	multi := handler.NewMultiHandler(indexerRoutes)
 	multi.WarmCache = respCache != nil
-	// torrentfilmeshds has its own result cache, on even without respCache
 	multi.CacheProbe = handler.MultiCacheProbe(respCache, indexers)
 	multi.Stats = stats
 	indexerMux.Handle("/indexers/multi", multi)
@@ -277,7 +215,6 @@ func main() {
 	indexerMux.HandleFunc("/search/stats", search.StatsHandler)
 	indexerMux.Handle("/ui/", http.StripPrefix("/ui/", http.FileServer(http.FS(public.UIFiles))))
 	loggedIndexerMux := logging.HTTPLoggingMiddleware(indexerMux)
-	loggedIndexerMux = skipIMDBQueryMiddleware(loggedIndexerMux)
 	loggedIndexerMux = limitQueryMiddleware(loggedIndexerMux)
 
 	metricsMux.Handle("/metrics", promhttp.Handler())

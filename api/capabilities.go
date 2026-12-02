@@ -5,20 +5,22 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/module195/torrent-indexer/logging"
 	"github.com/module195/torrent-indexer/requester"
+	"github.com/module195/torrent-indexer/schema"
 	meilisearch "github.com/module195/torrent-indexer/search"
 )
 
-// IndexerCapability describes which kind of query an indexer can answer.
-// It mirrors the routing rules: only betor and bludv_ru accept IMDb IDs (for
-// the others skipIMDBQueryMiddleware answers an empty list) and betor itself
-// answers an empty list for free-text queries. bludv_ru finds an ID because
-// its posts link the IMDb page and the WordPress search reads the post body.
+// IndexerCapability is everything the service knows about one indexer: its
+// route, which queries it can answer, its tier and its cache. Only betor and
+// bludv_ru accept IMDb IDs; bludv_ru finds one because its posts link the
+// IMDb page and the WordPress search reads the post body.
 type IndexerCapability struct {
 	Name         string
 	SupportsText bool
@@ -27,6 +29,11 @@ type IndexerCapability struct {
 	// ReserveFor names the primary a reserve mirrors. /indexers/multi calls
 	// the reserve only when that primary is not in the request or unhealthy.
 	ReserveFor string
+	// handle answers GET /indexers/<Name>.
+	handle func(*Indexer, http.ResponseWriter, *http.Request)
+	// cached, when set, is the indexer's own result cache: its route skips
+	// the response cache, and /indexers/multi asks it whether q is cached.
+	cached func(*Indexer, context.Context, url.Values) bool
 }
 
 // IndexerTier says how /indexers/multi treats an indexer.
@@ -45,23 +52,74 @@ const (
 	TierReserve IndexerTier = "reserve"
 )
 
-// ActiveIndexers lists the indexers advertised in "indexer_names", in the same
-// order. Keep both lists in sync (see Test_activeIndexersMatchIndexerNames).
-// Primaries come first: the merge keeps size, date and details from the first
+// ActiveIndexers lists the indexers that have a route, in the order of
+// "indexer_names". Primaries come first: the merge keeps size, date and details from the first
 // indexer that has them, and clients read this order as priority.
 //
 // Tiers follow the 27/10/2026 comparison (RELATORIO-comparar-indexers.md):
 // bludv_ru, torrent-dos-filmes and comando_torrents publish the same posts
 // with the same magnets, and so do rede_torrent and baixarapido.
 var ActiveIndexers = []IndexerCapability{
-	{Name: "bludv_ru", SupportsText: true, SupportsIMDb: true, Tier: TierPrimary},
-	{Name: "rede_torrent", SupportsText: true, Tier: TierPrimary},
-	{Name: "starck-filmes", SupportsText: true, Tier: TierPrimary},
-	{Name: "betor", SupportsIMDb: true, Tier: TierPrimary},
-	{Name: "torrentfilmeshds", SupportsText: true, Tier: TierSecondary},
-	{Name: "torrent-dos-filmes", SupportsText: true, Tier: TierReserve, ReserveFor: "bludv_ru"},
-	{Name: "comando_torrents", SupportsText: true, Tier: TierReserve, ReserveFor: "bludv_ru"},
-	{Name: "baixarapido", SupportsText: true, Tier: TierReserve, ReserveFor: "rede_torrent"},
+	{Name: "bludv_ru", SupportsText: true, SupportsIMDb: true, Tier: TierPrimary,
+		handle: (*Indexer).HandlerBludvRuIndexer},
+	{Name: "rede_torrent", SupportsText: true, Tier: TierPrimary,
+		handle: (*Indexer).HandlerRedeTorrentIndexer},
+	{Name: "starck-filmes", SupportsText: true, Tier: TierPrimary,
+		handle: (*Indexer).HandlerStarckFilmesIndexer},
+	{Name: "betor", SupportsIMDb: true, Tier: TierPrimary,
+		handle: (*Indexer).HandlerBetorIndexer},
+	{Name: "torrentfilmeshds", SupportsText: true, Tier: TierSecondary,
+		handle: (*Indexer).HandlerTorrentFilmesHDsIndexer, cached: (*Indexer).TorrentFilmesHDsCached},
+	{Name: "torrent-dos-filmes", SupportsText: true, Tier: TierReserve, ReserveFor: "bludv_ru",
+		handle: (*Indexer).HandlerTorrentDosFilmesIndexer},
+	{Name: "comando_torrents", SupportsText: true, Tier: TierReserve, ReserveFor: "bludv_ru",
+		handle: (*Indexer).HandlerComandoIndexer},
+	{Name: "baixarapido", SupportsText: true, Tier: TierReserve, ReserveFor: "rede_torrent",
+		handle: (*Indexer).HandlerBaixarApidoIndexer},
+}
+
+// IndexerNames lists ActiveIndexers by name, in order.
+func IndexerNames() []string {
+	names := make([]string, len(ActiveIndexers))
+	for k, c := range ActiveIndexers {
+		names[k] = c.Name
+	}
+	return names
+}
+
+// IndexerRoutes builds the handler of each active indexer, keyed by name: the
+// site handler, timed by stats, behind the response cache (or the indexer's
+// own cache, which sets X-Cache itself), answering an empty list to a query
+// the indexer can't take. /indexers/multi calls these same handlers.
+func IndexerRoutes(i *Indexer, rc *ResponseCache, stats *IndexerStats) map[string]http.HandlerFunc {
+	routes := make(map[string]http.HandlerFunc, len(ActiveIndexers))
+	for _, c := range ActiveIndexers {
+		h := stats.Track(c.Name, func(w http.ResponseWriter, r *http.Request) { c.handle(i, w, r) })
+		if c.cached != nil {
+			h = WithXCacheBypass(h)
+		} else {
+			h = rc.Wrap(c.Name, h)
+		}
+		routes[c.Name] = SkipUnsupportedQuery(c, h)
+	}
+	return routes
+}
+
+// SkipUnsupportedQuery answers an empty list, without running next, to a q
+// that c can't search for (an IMDb ID on a site without IDs, text on betor):
+// the site would find nothing, and the request could cost a FlareSolverr
+// session. An empty q (the latest posts) always goes through.
+func SkipUnsupportedQuery(c IndexerCapability, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("q")
+		if ok, _ := c.Supports(q); ok || strings.TrimSpace(q) == "" {
+			next(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Cache", "BYPASS")
+		_ = json.NewEncoder(w).Encode(Response{Results: []schema.IndexedTorrent{}})
+	}
 }
 
 func capabilityFor(name string) (IndexerCapability, bool) {
