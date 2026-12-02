@@ -36,6 +36,13 @@ var (
 	rePortugueseChars = regexp.MustCompile(`[áéíóúãõç]`)
 )
 
+// IMDbIDFromQuery returns q as an IMDb ID (trimmed, lowercase) when it is one,
+// so " TT1234567" is treated as the ID it is and not sent to a site as text.
+func IMDbIDFromQuery(q string) (string, bool) {
+	id := strings.ToLower(strings.TrimSpace(q))
+	return id, reIMDbID.MatchString(id)
+}
+
 // getDocument retrieves a document from the cache or makes a request to get it.
 // It first checks the Redis cache for the document body.
 func getDocument(ctx context.Context, i *Indexer, link, referer string) (*goquery.Document, error) {

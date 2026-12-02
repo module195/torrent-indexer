@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -24,9 +23,6 @@ import (
 
 	str2duration "github.com/xhit/go-str2duration/v2"
 )
-
-// imdbQueryRE matches IMDB IDs (tt followed by 7-8 digits)
-var imdbQueryRE = regexp.MustCompile(`^tt\d{7,8}$`)
 
 // defaultBetorDumpURL is used when BETOR_DUMP=true and BETOR_DUMP_URL is empty.
 const defaultBetorDumpURL = "https://catalogo-data.betor.top/items.json"
@@ -92,10 +88,7 @@ func skipIMDBQueryMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		// normalized like IndexerCapability.Supports, so " TT1234567" is
-		// treated as the ID it is and not sent to the site as text
-		q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
-		if imdbQueryRE.MatchString(q) {
+		if _, isIMDb := handler.IMDbIDFromQuery(r.URL.Query().Get("q")); isIMDb {
 			w.Header().Set("Content-Type", "application/json")
 			if strings.HasPrefix(r.URL.Path, "/indexers/") {
 				w.Header().Set("X-Cache", "BYPASS")

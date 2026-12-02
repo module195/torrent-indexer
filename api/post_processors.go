@@ -327,7 +327,7 @@ func AddSimilarityCheck(i *Indexer, r *http.Request, torrents []schema.IndexedTo
 		return torrents
 	}
 	q := r.URL.Query().Get("q")
-	if id := strings.ToLower(strings.TrimSpace(q)); reIMDbID.MatchString(id) {
+	if id, isIMDb := IMDbIDFromQuery(q); isIMDb {
 		// An IMDb ID has no text to compare titles with: score by the ID
 		// itself, so these results don't sink to the bottom of a merged
 		// list (/indexers/multi) and get cut first by limit.

@@ -52,13 +52,6 @@ const (
 	tfhdsMaxLinkPHP = 64
 )
 
-var imdbQueryRegex = regexp.MustCompile(`^tt\d{7,8}$`)
-
-// isIMDBQuery checks if the query is an IMDB ID (e.g. "tt1234567")
-func isIMDBQuery(q string) bool {
-	return imdbQueryRegex.MatchString(strings.TrimSpace(q))
-}
-
 // tfhdsResultKey is the Redis key of the raw result of q on page ("" is "1").
 func tfhdsResultKey(q, page string) string {
 	if page == "" {
@@ -72,7 +65,7 @@ func tfhdsResultKey(q, page string) string {
 // ResponseCache.Cached never finds it; /indexers/multi asks here instead.
 func (i *Indexer) TorrentFilmesHDsCached(ctx context.Context, query url.Values) bool {
 	q := query.Get("q")
-	if q == "" || isIMDBQuery(q) || i.redis == nil {
+	if _, isIMDb := IMDbIDFromQuery(q); q == "" || isIMDb || i.redis == nil {
 		return false
 	}
 	ok, err := i.redis.Exists(ctx, tfhdsResultKey(q, pageValue(query.Get("page"))))
@@ -96,7 +89,7 @@ func (i *Indexer) HandlerTorrentFilmesHDsIndexer(w http.ResponseWriter, r *http.
 	}
 
 	// Skip IMDB queries - sites BR don't index by IMDB ID
-	if isIMDBQuery(q) {
+	if _, isIMDb := IMDbIDFromQuery(q); isIMDb {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(Response{Results: []schema.IndexedTorrent{}, Count: 0})
 		return

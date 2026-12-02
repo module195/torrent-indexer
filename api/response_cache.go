@@ -19,9 +19,11 @@ import (
 	"github.com/xhit/go-str2duration/v2"
 )
 
-// responseCacheFetchTimeout bounds a shared handler run, which is detached
-// from the context of the request that started it.
-const responseCacheFetchTimeout = 2 * time.Minute
+// detachedRunTimeout bounds a handler run that is detached from the request
+// that started it: a shared run of the response cache, and a /indexers/multi
+// sub-call that outlives its deadline. IndexerStats.Track reports a run cut by
+// it as 504.
+const detachedRunTimeout = 2 * time.Minute
 
 // ResponseCache coalesces identical concurrent indexer requests and caches
 // their final JSON for a short TTL (Phase 2, opt-in via RESPONSE_CACHE_TTL).
@@ -251,7 +253,7 @@ func (rc *ResponseCache) Wrap(label string, next http.HandlerFunc) http.HandlerF
 					out, err = capturedResponse{status: http.StatusBadGateway, contentType: "application/json", body: []byte(`{"error":"internal error"}`)}, nil
 				}
 			}()
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), responseCacheFetchTimeout)
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), detachedRunTimeout)
 			defer cancel()
 			bw := &bufferedWriter{header: http.Header{}}
 			next(bw, r.Clone(ctx))

@@ -246,7 +246,7 @@ func (i *Requster) fetchDocument(ctx context.Context, url, ref, key string) (io.
 	// a 5xx, 403 or 429 page is the site failing or blocking us, not a page
 	// without results: report it, so the handler answers with an error and
 	// the source health in /sources?v=2 sees the failure
-	if servedByPlainClient && isUpstreamFailure(resp.StatusCode) {
+	if servedByPlainClient && IsUpstreamFailure(resp.StatusCode) {
 		return nil, &UpstreamStatusError{URL: url, StatusCode: resp.StatusCode}
 	}
 
@@ -284,7 +284,9 @@ func (e *UpstreamStatusError) Error() string {
 	return fmt.Sprintf("upstream returned status %d for url %s", e.StatusCode, e.URL)
 }
 
-func isUpstreamFailure(code int) bool {
+// IsUpstreamFailure reports whether a site's status means it failed, as
+// opposed to answering (even with nothing): 5xx, 403 or 429.
+func IsUpstreamFailure(code int) bool {
 	return code >= 500 || code == http.StatusForbidden || code == http.StatusTooManyRequests
 }
 

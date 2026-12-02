@@ -75,7 +75,7 @@ func (h *MeilisearchHandler) SearchTorrentHandler(w http.ResponseWriter, r *http
 	// Every hit ties, and Meilisearch returns them oldest first: fetch them
 	// all, so the limit keeps the best seeded (and whatever season/episode
 	// asks for) instead of the first ones indexed.
-	if id := strings.ToLower(query); reIMDbID.MatchString(id) {
+	if id, isIMDb := IMDbIDFromQuery(query); isIMDb {
 		results, err := h.Module.SearchTorrentByIMDB(ctx, id, meilisearch.MaxSearchHits)
 		if err != nil {
 			logSearchError(ctx, err, id)

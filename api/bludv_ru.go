@@ -43,7 +43,7 @@ func (i *Indexer) HandlerBludvRuIndexer(w http.ResponseWriter, r *http.Request) 
 	// The site finds a post by its IMDb ID, since every post links its IMDb
 	// page and the WordPress search reads the post body.
 	imdbID := ""
-	if id := strings.ToLower(strings.TrimSpace(q)); reIMDbID.MatchString(id) {
+	if id, isIMDb := IMDbIDFromQuery(q); isIMDb {
 		imdbID, q = id, id
 	}
 

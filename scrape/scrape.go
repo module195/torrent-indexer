@@ -13,11 +13,14 @@ import (
 	"errors"
 	"math/rand"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/module195/torrent-indexer/netguard"
 )
 
 const (
@@ -210,14 +213,9 @@ func init() {
 	allowPrivateTrackers.Store(os.Getenv("TRACKER_SCRAPE_ALLOW_PRIVATE") == "true")
 }
 
-var cgnat = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
-
 func internalIP(ip net.IP) bool {
-	if ip4 := ip.To4(); ip4 != nil && (ip4[0] == 0 || cgnat.Contains(ip4)) {
-		return true
-	}
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() ||
-		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast()
+	addr, ok := netip.AddrFromSlice(ip)
+	return !ok || !netguard.IsPublic(addr)
 }
 
 func resolveTracker(hostport string, timeout time.Duration) (string, error) {

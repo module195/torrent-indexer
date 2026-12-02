@@ -6,11 +6,11 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/module195/torrent-indexer/logging"
+	"github.com/module195/torrent-indexer/requester"
 	meilisearch "github.com/module195/torrent-indexer/search"
 )
 
@@ -76,7 +76,7 @@ func capabilityFor(name string) (IndexerCapability, bool) {
 // Supports reports whether the indexer can answer q; when it can't, reason
 // says why ("imdb_not_supported" or "text_not_supported").
 func (c IndexerCapability) Supports(q string) (ok bool, reason string) {
-	if reIMDbID.MatchString(strings.ToLower(strings.TrimSpace(q))) {
+	if _, isIMDb := IMDbIDFromQuery(q); isIMDb {
 		if !c.SupportsIMDb {
 			return false, "imdb_not_supported"
 		}
@@ -187,12 +187,11 @@ func (s *IndexerStats) Track(name string, next http.HandlerFunc) http.HandlerFun
 			// the client gave up; the run was cut short by it, not by the site
 			return
 		case errors.Is(err, context.DeadlineExceeded):
-			// the run hit its own time limit (the 2-minute cap of the response
-			// cache and of /indexers/multi): the site, or FlareSolverr solving
-			// it, is too slow, which is a failure whatever was written
+			// the run hit detachedRunTimeout: the site, or FlareSolverr
+			// solving it, is too slow, which is a failure whatever was written
 			status = http.StatusGatewayTimeout
 		}
-		if isFailureStatus(status) && !firstFailureInSearch(ctx, name) {
+		if requester.IsUpstreamFailure(status) && !firstFailureInSearch(ctx, name) {
 			// another query of the same /indexers/multi request already
 			// counted this site's failure: one bad moment of the site is one
 			// failure, however many queries the client sent
@@ -233,10 +232,6 @@ func firstFailureInSearch(ctx context.Context, name string) bool {
 	return true
 }
 
-func isFailureStatus(status int) bool {
-	return status >= 500 || status == http.StatusForbidden || status == http.StatusTooManyRequests
-}
-
 func (s *IndexerStats) record(name string, status int, d time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -245,7 +240,7 @@ func (s *IndexerStats) record(name string, status int, d time.Duration) {
 		st = &indexerStat{}
 		s.byName[name] = st
 	}
-	if isFailureStatus(status) {
+	if requester.IsUpstreamFailure(status) {
 		now := s.now()
 		if st.consecutiveFailures >= unhealthyAfter && now.Sub(st.lastFailure) < retryAfter(st.consecutiveFailures) {
 			// already out: this call came from a client with a stale view, not

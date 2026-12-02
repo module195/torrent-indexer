@@ -451,7 +451,7 @@ func (f *FlareSolverr) get(ctx context.Context, _url string) (io.ReadCloser, boo
 
 	// the site's own status, as the solver saw it: a 5xx/403/429 page is a
 	// failure, the same rule the plain client follows
-	if isUpstreamFailure(response.Solution.Status) {
+	if IsUpstreamFailure(response.Solution.Status) {
 		return nil, false, &UpstreamStatusError{URL: _url, StatusCode: response.Solution.Status}
 	}
 
@@ -515,7 +515,7 @@ func (f *FlareSolverr) get(ctx context.Context, _url string) (io.ReadCloser, boo
 			return nil, false, err
 		}
 		defer secondResp.Body.Close()
-		if isUpstreamFailure(secondResp.StatusCode) {
+		if IsUpstreamFailure(secondResp.StatusCode) {
 			return nil, false, &UpstreamStatusError{URL: _url, StatusCode: secondResp.StatusCode}
 		}
 

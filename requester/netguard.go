@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"syscall"
+
+	"github.com/module195/torrent-indexer/netguard"
 )
 
 // ErrBlockedDestination is returned for a page URL the requester refuses to
@@ -26,31 +28,6 @@ var ErrBlockedDestination = errors.New("destination not allowed")
 // maxRedirects matches net/http's default limit.
 const maxRedirects = 10
 
-// extraBlocked lists non-public ranges that netip's Is* helpers don't cover.
-var extraBlocked = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),     // "this network"
-	netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT
-	netip.MustParsePrefix("192.0.0.0/24"),  // IETF protocol assignments
-	netip.MustParsePrefix("198.18.0.0/15"), // benchmarking
-	netip.MustParsePrefix("240.0.0.0/4"),   // reserved, includes broadcast
-}
-
-// isPublicAddr reports whether a page may be fetched from addr.
-func isPublicAddr(addr netip.Addr) bool {
-	addr = addr.Unmap()
-	if !addr.IsValid() || addr.IsUnspecified() || addr.IsLoopback() || addr.IsPrivate() ||
-		addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() ||
-		addr.IsInterfaceLocalMulticast() || addr.IsMulticast() {
-		return false
-	}
-	for _, p := range extraBlocked {
-		if p.Contains(addr) {
-			return false
-		}
-	}
-	return true
-}
-
 // dialControl runs after DNS resolution, on the address actually dialed, so
 // a hostname that resolves to a public address at check time and to an
 // internal one at dial time (DNS rebinding) is still refused. It also covers
@@ -64,7 +41,7 @@ func (i *Requster) dialControl(_, address string, _ syscall.RawConn) error {
 		return fmt.Errorf("%w: %s", ErrBlockedDestination, address)
 	}
 	addr, err := netip.ParseAddr(host)
-	if err != nil || !isPublicAddr(addr) {
+	if err != nil || !netguard.IsPublic(addr) {
 		return fmt.Errorf("%w: %s", ErrBlockedDestination, address)
 	}
 	return nil
@@ -105,7 +82,7 @@ func (i *Requster) checkDestination(ctx context.Context, rawURL string) error {
 		return fmt.Errorf("%w: %s", ErrBlockedDestination, host)
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
-		if !isPublicAddr(addr) {
+		if !netguard.IsPublic(addr) {
 			return fmt.Errorf("%w: %s", ErrBlockedDestination, host)
 		}
 		return nil
@@ -117,7 +94,7 @@ func (i *Requster) checkDestination(ctx context.Context, rawURL string) error {
 		return fmt.Errorf("%w: resolving %s: %v", ErrBlockedDestination, host, err)
 	}
 	for _, addr := range addrs {
-		if !isPublicAddr(addr) {
+		if !netguard.IsPublic(addr) {
 			return fmt.Errorf("%w: %s resolves to %s", ErrBlockedDestination, host, addr)
 		}
 	}

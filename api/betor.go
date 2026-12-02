@@ -40,8 +40,7 @@ func (i *Indexer) HandlerBetorIndexer(w http.ResponseWriter, r *http.Request) {
 	var targetURL string
 	base := strings.TrimRight(metadata.URL, "/")
 
-	imdbPattern := reIMDbID
-	isIMDb := imdbPattern.MatchString(strings.ToLower(q))
+	imdbID, isIMDb := IMDbIDFromQuery(q)
 
 	// Bloqueia buscas por texto — só permite IMDB ID
 	if q != "" && !isIMDb {
@@ -57,7 +56,7 @@ func (i *Indexer) HandlerBetorIndexer(w http.ResponseWriter, r *http.Request) {
 	// Monta a URL
 	if isIMDb {
 		// Página dedicada por IMDb (mais estável e precisa)
-		targetURL = base + "/imdb/" + strings.ToLower(q) + "/"
+		targetURL = base + "/imdb/" + imdbID + "/"
 	} else if page != "" && page != "1" {
 		targetURL = base + "/filmes-e-series/page/" + page + "/"
 	} else {

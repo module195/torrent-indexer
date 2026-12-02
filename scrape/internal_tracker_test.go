@@ -32,6 +32,8 @@ func TestResolveTrackerRejectsInternalAddresses(t *testing.T) {
 		"169.254.169.254:80",
 		"0.0.0.0:6969",
 		"224.0.0.1:1",
+		"198.18.0.1:6969", // benchmarking: o requester já bloqueava, o scrape não
+		"240.0.0.1:6969",
 		"[::1]:6969",
 		"[fd00::1]:6969",
 		"localhost:6969", // nome que resolve para loopback
