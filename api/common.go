@@ -32,8 +32,9 @@ var (
 	reYearWord        = regexp.MustCompile(`\b(19|20)\d{2}\b`)
 	reLeadingArticle  = regexp.MustCompile(`(?i)^(the|a|o|os|as|um|uma)\s+`)
 	reIMDbID          = regexp.MustCompile(`^tt[0-9]{7,8}$`)
-	// reIMDbIDInText finds an IMDb ID inside a link, JSON-LD or page text.
-	reIMDbIDInText = regexp.MustCompile(`tt\d{7,8}`)
+	// reIMDbIDInText finds an IMDb ID inside a link ("https://www.imdb.com/title/tt3581920/"),
+	// JSON-LD or page text. \b keeps tt123456789 from reading as tt12345678.
+	reIMDbIDInText    = regexp.MustCompile(`\btt\d{7,8}\b`)
 	reQualitySuffix   = regexp.MustCompile(`(?i)(s\d+e\d+|\b(?:1080p|720p|480p|4k|web-dl|webrip|bluray|hdtv|dual|dublado|legendado)).*$`)
 	rePortugueseChars = regexp.MustCompile(`[áéíóúãõç]`)
 )

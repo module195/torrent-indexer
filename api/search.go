@@ -173,16 +173,12 @@ func writeSearchResults(w http.ResponseWriter, results []schema.IndexedTorrent) 
 	}
 }
 
-// reIMDbIDInLink finds the ID in an imdb field such as
-// "https://www.imdb.com/title/tt3581920/".
-var reIMDbIDInLink = regexp.MustCompile(`\btt\d{7,8}\b`)
-
 // filterByIMDBID keeps only the torrents whose imdb link has exactly this ID
 // (tt1234567 must not match tt12345678).
 func filterByIMDBID(torrents []schema.IndexedTorrent, id string) []schema.IndexedTorrent {
 	out := make([]schema.IndexedTorrent, 0, len(torrents))
 	for _, it := range torrents {
-		if reIMDbIDInLink.FindString(strings.ToLower(it.IMDB)) == id {
+		if reIMDbIDInText.FindString(strings.ToLower(it.IMDB)) == id {
 			it.Similarity = 1 // exact ID match; the stored score was computed for another query
 			out = append(out, it)
 		}

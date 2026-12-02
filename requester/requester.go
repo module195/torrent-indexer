@@ -178,11 +178,14 @@ func (i *Requster) fetchDocument(ctx context.Context, url, ref, key string) (io.
 		return nil, fmt.Errorf("failed to do request for url %s: %w", url, err)
 	}
 	if err != nil {
-		var fsErr error
-		body, fsErr = i.fs.Get(ctx, url, 3)
-		if fsErr != nil {
-			// keep the plain client's error: without a solver it is the real cause
-			return nil, fmt.Errorf("failed to do request for url %s: %w (flaresolverr: %w)", url, err, fsErr)
+		plainErr := err
+		body, err = i.fs.Get(ctx, url, 3)
+		if err != nil {
+			// the plain client's error is the real cause when there is no
+			// solver; it goes to the log only, since the error text reaches
+			// the response body and may carry internal addresses
+			logging.Warn().Err(plainErr).Str("url", url).Msg("Plain request failed before FlareSolverr")
+			return nil, fmt.Errorf("failed to do request for url %s: %w", url, err)
 		}
 	} else {
 		defer resp.Body.Close()

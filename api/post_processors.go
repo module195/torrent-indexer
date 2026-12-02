@@ -330,7 +330,7 @@ func AddSimilarityCheck(i *Indexer, r *http.Request, torrents []schema.IndexedTo
 		// itself, so these results don't sink to the bottom of a merged
 		// list (/indexers/multi) and get cut first by limit.
 		for i, it := range torrents {
-			if reIMDbIDInLink.FindString(strings.ToLower(it.IMDB)) == id {
+			if reIMDbIDInText.FindString(strings.ToLower(it.IMDB)) == id {
 				torrents[i].Similarity = 1
 			} else {
 				torrents[i].Similarity = 0
@@ -758,9 +758,9 @@ func FilterBy(_ *Indexer, r *http.Request, torrents []schema.IndexedTorrent) []s
 	}
 
 	// accept a full imdb link too, and compare IDs exactly (tt1234567 != tt12345678)
-	if id := reIMDbIDInLink.FindString(imdbParam); id != "" {
+	if id := reIMDbIDInText.FindString(imdbParam); id != "" {
 		imdbParam = id
-	} else if id := reIMDbIDInLink.FindString("tt" + imdbParam); id != "" {
+	} else if id := reIMDbIDInText.FindString("tt" + imdbParam); id != "" {
 		imdbParam = id // bare digits: 0903747
 	}
 
@@ -806,7 +806,7 @@ func FilterBy(_ *Indexer, r *http.Request, torrents []schema.IndexedTorrent) []s
 		}
 
 		if imdbParam != "" {
-			if reIMDbIDInLink.FindString(strings.ToLower(it.IMDB)) != imdbParam {
+			if reIMDbIDInText.FindString(strings.ToLower(it.IMDB)) != imdbParam {
 				return false
 			}
 		}

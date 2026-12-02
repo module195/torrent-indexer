@@ -48,12 +48,7 @@ const (
 
 // baixarApidoBudget é o tempo que o indexer gasta abrindo páginas antes de
 // responder com o que já tem; o multi corta em 8 s por padrão.
-var baixarApidoBudget = func() time.Duration {
-	if ms, err := strconv.Atoi(utils.GetEnvOrDefault("INDEXER_BAIXARAPIDO_BUDGET_MS", "7000")); err == nil && ms > 0 {
-		return time.Duration(ms) * time.Millisecond
-	}
-	return 7 * time.Second
-}()
+var baixarApidoBudget = time.Duration(positiveEnvInt("INDEXER_BAIXARAPIDO_BUDGET_MS", 7000)) * time.Millisecond
 
 // Regexes do baixarapido, compiladas uma vez.
 var (

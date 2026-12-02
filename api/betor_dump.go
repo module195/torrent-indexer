@@ -351,7 +351,7 @@ func compactTorrentDocument(t schema.IndexedTorrent) map[string]any {
 	}
 	// the bare ID (tt1234567), filterable: /search by IMDb filters on it
 	// instead of matching the link as text
-	if id := reIMDbIDInLink.FindString(strings.ToLower(t.IMDB)); id != "" {
+	if id := reIMDbIDInText.FindString(strings.ToLower(t.IMDB)); id != "" {
 		doc["imdb_id"] = id
 	}
 	return doc
