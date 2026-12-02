@@ -22,13 +22,17 @@ import (
 // bludv_ru accept IMDb IDs; bludv_ru finds one because its posts link the
 // IMDb page and the WordPress search reads the post body.
 type IndexerCapability struct {
-	Name         string
+	Name string
+	// Label is the name shown to people (guindex passes it to AIOStreams).
+	Label        string
 	SupportsText bool
 	SupportsIMDb bool
 	Tier         IndexerTier
 	// ReserveFor names the primary a reserve mirrors. /indexers/multi calls
 	// the reserve only when that primary is not in the request or unhealthy.
 	ReserveFor string
+	// meta is the site the handler scrapes; its URL is published as "site".
+	meta *IndexerMeta
 	// handle answers GET /indexers/<Name>.
 	handle func(*Indexer, http.ResponseWriter, *http.Request)
 	// cached, when set, is the indexer's own result cache: its route skips
@@ -60,22 +64,22 @@ const (
 // bludv_ru, torrent-dos-filmes and comando_torrents publish the same posts
 // with the same magnets, and so do rede_torrent and baixarapido.
 var ActiveIndexers = []IndexerCapability{
-	{Name: "bludv_ru", SupportsText: true, SupportsIMDb: true, Tier: TierPrimary,
-		handle: (*Indexer).HandlerBludvRuIndexer},
-	{Name: "rede_torrent", SupportsText: true, Tier: TierPrimary,
-		handle: (*Indexer).HandlerRedeTorrentIndexer},
-	{Name: "starck-filmes", SupportsText: true, Tier: TierPrimary,
-		handle: (*Indexer).HandlerStarckFilmesIndexer},
-	{Name: "betor", SupportsIMDb: true, Tier: TierPrimary,
-		handle: (*Indexer).HandlerBetorIndexer},
-	{Name: "torrentfilmeshds", SupportsText: true, Tier: TierSecondary,
-		handle: (*Indexer).HandlerTorrentFilmesHDsIndexer, cached: (*Indexer).TorrentFilmesHDsCached},
-	{Name: "torrent-dos-filmes", SupportsText: true, Tier: TierReserve, ReserveFor: "bludv_ru",
-		handle: (*Indexer).HandlerTorrentDosFilmesIndexer},
-	{Name: "comando_torrents", SupportsText: true, Tier: TierReserve, ReserveFor: "bludv_ru",
-		handle: (*Indexer).HandlerComandoIndexer},
-	{Name: "baixarapido", SupportsText: true, Tier: TierReserve, ReserveFor: "rede_torrent",
-		handle: (*Indexer).HandlerBaixarApidoIndexer},
+	{Name: "bludv_ru", Label: "BluDV", SupportsText: true, SupportsIMDb: true, Tier: TierPrimary,
+		meta: &bludvRu, handle: (*Indexer).HandlerBludvRuIndexer},
+	{Name: "rede_torrent", Label: "Rede Torrent", SupportsText: true, Tier: TierPrimary,
+		meta: &rede_torrent, handle: (*Indexer).HandlerRedeTorrentIndexer},
+	{Name: "starck-filmes", Label: "Starck Filmes", SupportsText: true, Tier: TierPrimary,
+		meta: &starck_filmes, handle: (*Indexer).HandlerStarckFilmesIndexer},
+	{Name: "betor", Label: "BeTor", SupportsIMDb: true, Tier: TierPrimary,
+		meta: &betor, handle: (*Indexer).HandlerBetorIndexer},
+	{Name: "torrentfilmeshds", Label: "Torrent Filmes HDs", SupportsText: true, Tier: TierSecondary,
+		meta: &torrentFilmesHDs, handle: (*Indexer).HandlerTorrentFilmesHDsIndexer, cached: (*Indexer).TorrentFilmesHDsCached},
+	{Name: "torrent-dos-filmes", Label: "Torrent dos Filmes", SupportsText: true, Tier: TierReserve, ReserveFor: "bludv_ru",
+		meta: &torrent_dos_filmes, handle: (*Indexer).HandlerTorrentDosFilmesIndexer},
+	{Name: "comando_torrents", Label: "Comando", SupportsText: true, Tier: TierReserve, ReserveFor: "bludv_ru",
+		meta: &comando, handle: (*Indexer).HandlerComandoIndexer},
+	{Name: "baixarapido", Label: "Baixa Rápido", SupportsText: true, Tier: TierReserve, ReserveFor: "rede_torrent",
+		meta: &baixarapido, handle: (*Indexer).HandlerBaixarApidoIndexer},
 }
 
 // IndexerNames lists ActiveIndexers by name, in order.
@@ -357,6 +361,8 @@ func (s *IndexerStats) Healthy(name string) bool {
 // IndexerStatus is one entry of the "indexers" list in /sources?v=2.
 type IndexerStatus struct {
 	Name                string `json:"name"`
+	Label               string `json:"label,omitempty"` // name shown to people
+	Site                string `json:"site,omitempty"`  // base URL of the scraped site
 	SupportsText        bool   `json:"supports_text"`
 	SupportsIMDb        bool   `json:"supports_imdb"`
 	Tier                string `json:"tier"`                  // primary | secondary | reserve
@@ -378,8 +384,11 @@ func (s *IndexerStats) Snapshot() []IndexerStatus {
 	out := make([]IndexerStatus, 0, len(ActiveIndexers))
 	for _, c := range ActiveIndexers {
 		is := IndexerStatus{
-			Name: c.Name, SupportsText: c.SupportsText, SupportsIMDb: c.SupportsIMDb,
+			Name: c.Name, Label: c.Label, SupportsText: c.SupportsText, SupportsIMDb: c.SupportsIMDb,
 			Tier: string(c.Tier), ReserveFor: c.ReserveFor, Healthy: true,
+		}
+		if c.meta != nil {
+			is.Site = c.meta.URL
 		}
 		if st := s.byName[c.Name]; st != nil {
 			is.ConsecutiveFailures = st.consecutiveFailures

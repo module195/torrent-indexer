@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,6 +116,8 @@ func Test_contractSourcesV2(t *testing.T) {
 		}
 		requireFields(t, "indexers[]", entry, map[string]jsonKind{
 			"name":                 kString,
+			"label":                kString,
+			"site":                 kString,
 			"supports_text":        kBool,
 			"supports_imdb":        kBool,
 			"healthy":              kBool,
@@ -127,6 +130,9 @@ func Test_contractSourcesV2(t *testing.T) {
 		t.Errorf("indexers has %d entries, want %d", len(byName), len(ActiveIndexers))
 	}
 	requireFields(t, "indexers[betor]", byName["betor"], map[string]jsonKind{"p50_ms": kNumber})
+	if byName["bludv_ru"]["label"] != "BluDV" || !strings.HasPrefix(byName["bludv_ru"]["site"].(string), "https://") {
+		t.Errorf("bludv_ru label/site = %v / %v", byName["bludv_ru"]["label"], byName["bludv_ru"]["site"])
+	}
 	down := byName["rede_torrent"]
 	requireFields(t, "indexers[rede_torrent]", down, map[string]jsonKind{
 		"last_failure_at": kString, "retry_after_s": kNumber,
