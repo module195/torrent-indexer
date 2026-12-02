@@ -165,3 +165,45 @@ func TestDecodeBetorDumpBounded(t *testing.T) {
 		}
 	}
 }
+
+// One entry with a huge "languages" array used to cost ~18x its size in
+// memory (each "" became a 16-byte string header, plus slice growth): a 32
+// MiB dump left 595 MiB live, so the 512 MiB body cap still allowed a fatal
+// out-of-memory error (security review 02/12). Only the first entries are
+// kept, each one short.
+func TestDecodeBetorDumpLanguagesBounded(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`[{"magnet_xt":"urn:btih:8AE99C15F568CBB58714F94008F397B78A218E5A","languages":["pt-br","en",`)
+	b.WriteString(`"` + strings.Repeat("x", 10_000) + `"`)
+	b.WriteString(strings.Repeat(`,""`, 1_000_000))
+	b.WriteString(`]},{"magnet_xt":"x","languages":null},{"magnet_xt":"x"}]`)
+
+	items, err := decodeBetorDump(strings.NewReader(b.String()), 10)
+	if err != nil || len(items) != 3 {
+		t.Fatalf("decode = %d items, %v; want 3", len(items), err)
+	}
+	langs := items[0].Languages
+	if len(langs) != betorDumpMaxLanguages {
+		t.Fatalf("kept %d languages, want %d", len(langs), betorDumpMaxLanguages)
+	}
+	if langs[0] != "pt-br" || langs[1] != "en" || len(langs[2]) != betorDumpMaxLanguageLen {
+		t.Errorf("languages = %q...", langs[:3])
+	}
+	if items[1].Languages != nil || items[2].Languages != nil {
+		t.Errorf("null or missing languages = %q, %q; want nil", items[1].Languages, items[2].Languages)
+	}
+
+	ok, err := decodeBetorDump(strings.NewReader(`[{"magnet_xt":"x","languages": [ "p\"t" , "en\\" ,"\u0070t"]},{"magnet_xt":"x","languages":[]}]`), 10)
+	if err != nil || len(ok) != 2 {
+		t.Fatalf("decode = %d items, %v; want 2", len(ok), err)
+	}
+	if got := strings.Join(ok[0].Languages, "|"); got != `p"t|en\|pt` || len(ok[1].Languages) != 0 {
+		t.Errorf("languages = %q, %q", ok[0].Languages, ok[1].Languages)
+	}
+
+	for _, bad := range []string{`[{"magnet_xt":"x","languages":"pt"}]`, `[{"magnet_xt":"x","languages":[1]}]`, `[{"magnet_xt":"x","languages":[["pt"]]}]`} {
+		if _, err := decodeBetorDump(strings.NewReader(bad), 10); err == nil {
+			t.Errorf("decode(%s) must fail", bad)
+		}
+	}
+}
