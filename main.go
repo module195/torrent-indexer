@@ -70,8 +70,6 @@ func newHTTPServer(addr string, h http.Handler) *http.Server {
 }
 
 func main() {
-	logging.InitLogger()
-
 	redis := cache.NewRedis()
 	searchIndex := meilisearch.NewSearchIndexer(os.Getenv("MEILISEARCH_ADDRESS"), os.Getenv("MEILISEARCH_KEY"), "torrents")
 	if searchIndex.BaseURL != "" {

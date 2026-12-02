@@ -9,6 +9,13 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+// init configures the logger before any package that imports this one sets
+// its package-level vars: those can already log (an invalid env var, for one),
+// and must follow LOG_LEVEL and LOG_FORMAT too.
+func init() {
+	InitLogger()
+}
+
 // InitLogger initializes the global logger with zerolog
 func InitLogger() {
 	zerolog.TimeFieldFormat = time.RFC3339
