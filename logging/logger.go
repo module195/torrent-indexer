@@ -11,7 +11,6 @@ import (
 
 // InitLogger initializes the global logger with zerolog
 func InitLogger() {
-	// Configure zerolog
 	zerolog.TimeFieldFormat = time.RFC3339
 	// Set log level from environment or default to Info
 	level := zerolog.InfoLevel

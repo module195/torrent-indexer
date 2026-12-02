@@ -142,7 +142,6 @@ func propagateIMDB(torrents []*schema.IndexedTorrent) {
 
 func AppendAudioTags(_ *Indexer, _ *http.Request, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
 	for i, it := range torrents {
-		// skip if title is empty
 		if it.Title == "" {
 			continue
 		}
@@ -151,7 +150,6 @@ func AppendAudioTags(_ *Indexer, _ *http.Request, torrents []schema.IndexedTorre
 
 		// for each video file, get audio ISO639-2 code and append to title
 		for _, file := range it.Files {
-			// check if file is a video
 			if !utils.IsVideoFile(file.Path) {
 				continue
 			}
@@ -248,7 +246,6 @@ func FullfilMissingMetadata(i *Indexer, r *http.Request, torrents []schema.Index
 			return []schema.IndexedTorrent{it}, nil
 		}
 
-		// convert size in bytes to a human-readable format
 		it.Size = utils.FormatBytes(m.Size)
 
 		// Use name from metadata if available as it is more accurate
@@ -355,10 +352,8 @@ func AddSimilarityCheck(i *Indexer, r *http.Request, torrents []schema.IndexedTo
 		mainTitle := extractMainTitle(stripAudioSuffix(it.Title))
 		originalTitle := extractMainTitle(cleanOriginalTitleForMatch(it.OriginalTitle))
 
-		// Normalize for matching
 		combined := normalize(mainTitle + " " + originalTitle)
 
-		// Compute similarity
 		splitLength := 2
 		sim := edlib.JaccardSimilarity(combined, qNorm, splitLength)
 
@@ -745,7 +740,6 @@ func FilterBy(_ *Indexer, r *http.Request, torrents []schema.IndexedTorrent) []s
 	if r == nil {
 		return torrents
 	}
-	// Parse filter parameters
 	audioParam := r.URL.Query().Get("audio")
 	yearParam := r.URL.Query().Get("year")
 	imdbParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("imdb")))
@@ -770,7 +764,6 @@ func FilterBy(_ *Indexer, r *http.Request, torrents []schema.IndexedTorrent) []s
 		imdbParam = id // bare digits: 0903747
 	}
 
-	// If no filters are active, return original list
 	if len(requestedAudioTags) == 0 && yearParam == "" && imdbParam == "" && season == 0 && episode == 0 && quality == "" {
 		return torrents
 	}
@@ -788,7 +781,6 @@ func FilterBy(_ *Indexer, r *http.Request, torrents []schema.IndexedTorrent) []s
 	}
 
 	return utils.Filter(torrents, func(it schema.IndexedTorrent) bool {
-		// Filter by Audio
 		if len(requestedAudioTags) > 0 {
 			hasAudio := false
 			for _, audio := range it.Audio {
@@ -807,14 +799,12 @@ func FilterBy(_ *Indexer, r *http.Request, torrents []schema.IndexedTorrent) []s
 			return false
 		}
 
-		// Filter by Year
 		if yearParam != "" {
 			if it.Year != yearParam {
 				return false
 			}
 		}
 
-		// Filter by IMDB ID
 		if imdbParam != "" {
 			if reIMDbIDInLink.FindString(strings.ToLower(it.IMDB)) != imdbParam {
 				return false

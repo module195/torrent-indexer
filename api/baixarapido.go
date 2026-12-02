@@ -844,7 +844,6 @@ func parseBaixarApidoPage(doc *goquery.Document, link string) ([]schema.IndexedT
 		size = sizes[0]
 	}
 
-	// Date
 	date := getPublishedDateFromMeta(doc)
 
 	magnets := readBaixarApidoMagnets(doc)
@@ -974,7 +973,6 @@ func cleanBaixarApidoTitle(raw string) string {
 	}
 	s := stripBaixarApidoTagBlock(html.UnescapeString(raw))
 
-	// Remove extensão
 	s = reBAExtension.ReplaceAllString(s, "")
 
 	// Normaliza pontos, underscores e +
@@ -988,7 +986,6 @@ func cleanBaixarApidoTitle(raw string) string {
 	// Padrão genérico: remove qualquer "*TORRENT COM" ou "*TORRENTS COM" no início
 	s = reBAGenericPrefix.ReplaceAllString(s, "")
 
-	// Remove [UNSAFE]
 	s = reBAUnsafe.ReplaceAllString(s, "")
 
 	// Remove "EPISODIO XX" no início

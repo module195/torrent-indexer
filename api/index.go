@@ -96,7 +96,6 @@ func HandlerIndex(w http.ResponseWriter, r *http.Request) {
 		"episode":        "filter by episode (e.g. 10): with season, keeps S04E10, S04E08-E10 and season 4 packs; alone, only explicit episodes",
 	}
 
-	// Define structs for ordered JSON output
 	type EndpointDetail struct {
 		Method      string                 `json:"method"`
 		Description string                 `json:"description"`

@@ -50,7 +50,6 @@ func (i *Indexer) HandlerComandoIndexer(w http.ResponseWriter, r *http.Request) 
 	q := r.URL.Query().Get("q")
 	page := pageParam(r)
 
-	// URL encode query param
 	q = url.QueryEscape(q)
 	url := metadata.URL
 	if q != "" {
@@ -75,7 +74,6 @@ func (i *Indexer) HandlerComandoIndexer(w http.ResponseWriter, r *http.Request) 
 
 	var links []string
 	doc.Find("article").Each(func(i int, s *goquery.Selection) {
-		// get link from h2.entry-title > a
 		link, _ := s.Find("h2.entry-title > a").Attr("href")
 		links = append(links, link)
 	})
@@ -85,7 +83,6 @@ func (i *Indexer) HandlerComandoIndexer(w http.ResponseWriter, r *http.Request) 
 		_ = i.requester.ExpireDocument(ctx, url)
 	}
 
-	// extract each torrent link
 	indexedTorrents := utils.ParallelFlatMap(links, func(link string) ([]schema.IndexedTorrent, error) {
 		return getTorrents(ctx, i, link, url)
 	})
@@ -166,7 +163,6 @@ func getTorrents(ctx context.Context, i *Indexer, link, referer string) ([]schem
 
 	var chanIndexedTorrent = make(chan schema.IndexedTorrent)
 
-	// for each magnet link, create a new indexed torrent
 	for it, magnetLink := range magnetLinks {
 		it := it
 		go func(it int, magnetLink string) {
@@ -240,7 +236,6 @@ func parseLocalizedDate(datePublished string) (time.Time, error) {
 	matches := re.FindStringSubmatch(datePublished)
 	if len(matches) > 0 {
 		day := matches[1]
-		// append 0 to single digit day
 		if len(day) == 1 {
 			day = fmt.Sprintf("0%s", day)
 		}
@@ -258,7 +253,6 @@ func parseLocalizedDate(datePublished string) (time.Time, error) {
 
 func cleanComandoTitle(raw string) string {
 	s := raw
-	// Remove site prefix
 	s = regexp.MustCompile(`(?i)^comando\d*\.com\s*[-.]?\s*`).ReplaceAllString(s, "")
 	// Remove " - Download" suffix
 	s = regexp.MustCompile(`(?i)\s*[-–]\s*download$`).ReplaceAllString(s, "")

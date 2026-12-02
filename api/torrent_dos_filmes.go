@@ -35,7 +35,6 @@ func (i *Indexer) HandlerTorrentDosFilmesIndexer(w http.ResponseWriter, r *http.
 	q := r.URL.Query().Get("q")
 	page := pageParam(r)
 
-	// URL encode query param
 	q = url.QueryEscape(q)
 	url := metadata.URL
 	if q != "" {
@@ -69,7 +68,6 @@ func (i *Indexer) HandlerTorrentDosFilmesIndexer(w http.ResponseWriter, r *http.
 		_ = i.requester.ExpireDocument(ctx, url)
 	}
 
-	// extract each torrent link
 	indexedTorrents := utils.ParallelFlatMap(links, func(link string) ([]schema.IndexedTorrent, error) {
 		return getTorrentsTorrentDosFilmes(ctx, i, link, url)
 	})
@@ -139,7 +137,6 @@ func getTorrentsTorrentDosFilmes(ctx context.Context, i *Indexer, link, referer 
 
 	var chanIndexedTorrent = make(chan schema.IndexedTorrent)
 
-	// for each magnet link, create a new indexed torrent
 	for it, magnetLink := range magnetLinks {
 		it := it
 		go func(it int, magnetLink string) {

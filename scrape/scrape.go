@@ -115,7 +115,6 @@ func (g *Goscrape) connect() (net.Conn, uint64, error) {
 	defer g.Unlock()
 
 	if time.Since(g.session) > time.Minute {
-		// Get a new transaction ID
 		tid := g.transactionID()
 
 		// Prepare our outgoing UDP packet
@@ -139,7 +138,6 @@ func (g *Goscrape) connect() (net.Conn, uint64, error) {
 		for {
 			retries++
 
-			// Set a write deadline
 			if err = g.conn.SetWriteDeadline(time.Now().Add(g.timeout)); err != nil {
 				return nil, 0, err
 			}
@@ -152,7 +150,6 @@ func (g *Goscrape) connect() (net.Conn, uint64, error) {
 				return nil, 0, ErrRequest
 			}
 
-			// Set a read deadline
 			if err = g.conn.SetReadDeadline(time.Now().Add(g.timeout)); err != nil {
 				return nil, 0, err
 			}
@@ -276,7 +273,6 @@ func (g *Goscrape) Scrape(infohash ...[]byte) ([]*ScrapeResult, error) {
 		return nil, err
 	}
 
-	// Get a new transaction ID
 	tid := g.transactionID()
 
 	// Prepare our outgoing UDP packet
@@ -306,12 +302,10 @@ func (g *Goscrape) Scrape(infohash ...[]byte) ([]*ScrapeResult, error) {
 	for {
 		retries++
 
-		// Set a write deadline
 		if err = conn.SetWriteDeadline(time.Now().Add(g.timeout)); err != nil {
 			return nil, err
 		}
 
-		// Send the packet to the tracker
 		n, err = conn.Write(buf)
 		if err != nil {
 			return nil, err
@@ -321,7 +315,6 @@ func (g *Goscrape) Scrape(infohash ...[]byte) ([]*ScrapeResult, error) {
 			return nil, ErrRequest
 		}
 
-		// Set a read deadline
 		if err = conn.SetReadDeadline(time.Now().Add(g.timeout)); err != nil {
 			return nil, err
 		}

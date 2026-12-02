@@ -87,7 +87,6 @@ func (h *MeilisearchHandler) SearchTorrentHandler(w http.ResponseWriter, r *http
 		return
 	}
 
-	// Try original query
 	results, err := h.Module.SearchTorrent(ctx, query, limit)
 	if err != nil {
 		logSearchError(ctx, err, query)
@@ -225,16 +224,13 @@ var reQueryNoise = regexp.MustCompile(`[^\p{L}\p{N}\s\-]`)
 
 // normalizeQuery cleans the query string
 func normalizeQuery(q string) string {
-	// URL decode
 	decoded, err := url.QueryUnescape(q)
 	if err == nil {
 		q = decoded
 	}
-	// Replace + with space
 	q = strings.ReplaceAll(q, "+", " ")
 	// Remove special chars (including colon) except letters, digits, spaces, hyphens
 	q = reQueryNoise.ReplaceAllString(q, " ")
-	// Collapse multiple spaces
 	q = reWhitespace.ReplaceAllString(q, " ")
 	return strings.TrimSpace(q)
 }
@@ -277,7 +273,6 @@ func translateToPT(query string) string {
 
 	qLower := strings.ToLower(query)
 
-	// Direct match
 	if pt, ok := translations[qLower]; ok {
 		return pt
 	}

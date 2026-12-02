@@ -69,7 +69,6 @@ func newHTTPServer(addr string, h http.Handler) *http.Server {
 }
 
 func main() {
-	// Initialize logging first
 	logging.InitLogger()
 
 	redis := cache.NewRedis()

@@ -99,7 +99,6 @@ func (i *Requster) SetShortLivedCacheExpiration(expiration time.Duration) {
 func (i *Requster) GetDocument(ctx context.Context, url string, referer ...string) (io.ReadCloser, error) {
 	var body io.ReadCloser
 
-	// Extract referer if provided
 	ref := ""
 	if len(referer) > 0 {
 		ref = referer[0]
@@ -158,7 +157,6 @@ func (i *Requster) fetchDocument(ctx context.Context, url, ref, key string) (io.
 		return nil, err
 	}
 
-	// try request with plain client
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request for url %s: %w", url, err)

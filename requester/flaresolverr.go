@@ -193,7 +193,6 @@ func (f *FlareSolverr) fillDumbSessions() {
 }
 
 func (f *FlareSolverr) FillSessionPool() error {
-	// Check if the pool is already filled
 	if len(f.sessionPool) == cap(f.sessionPool) {
 		return nil
 	}
@@ -290,7 +289,6 @@ func (f *FlareSolverr) CreateSession() string {
 		logging.Error().Msg("Failed to create FlareSolverr session")
 		return ""
 	}
-	// Add session to the pool
 	f.sessionPool <- session
 
 	logging.Info().Str("session", session).Msg("Created new FlareSolverr session")
@@ -441,14 +439,12 @@ func (f *FlareSolverr) get(ctx context.Context, _url string) (io.ReadCloser, boo
 	}
 	defer resp.Body.Close()
 
-	// Parse the response
 	var response Response
 	err = json.NewDecoder(io.LimitReader(resp.Body, flaresolverrMaxBody)).Decode(&response)
 	if err != nil {
 		return nil, false, err
 	}
 
-	// Check if the response was successful
 	if response.Status != "ok" {
 		err := fmt.Errorf("failed to get response: %s, statusCode: %s", response.Message, resp.Status)
 		return nil, resp.StatusCode == http.StatusInternalServerError, err
@@ -541,7 +537,6 @@ func (f *FlareSolverr) get(ctx context.Context, _url string) (io.ReadCloser, boo
 	if response.Solution.Response != "" {
 		f.clearances.remember(_url, response.Solution)
 	}
-	// Return the original response body
 	return io.NopCloser(bytes.NewReader([]byte(response.Solution.Response))), false, nil
 }
 

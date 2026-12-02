@@ -38,7 +38,6 @@ func (i *Indexer) HandlerBetorIndexer(w http.ResponseWriter, r *http.Request) {
 
 	imdbID, isIMDb := IMDbIDFromQuery(q)
 
-	// Monta a URL
 	if isIMDb {
 		// Página dedicada por IMDb (mais estável e precisa)
 		targetURL = base + "/imdb/" + imdbID + "/"
@@ -134,11 +133,9 @@ func parseBetorItem(ctx context.Context, i *Indexer, item *goquery.Selection) (s
 		sizeBytes, _ = strconv.ParseInt(sizeStr, 10, 64)
 	}
 
-	// Parse seeds/peers
 	seeds, _ := strconv.Atoi(seedsStr)
 	peers, _ := strconv.Atoi(peersStr)
 
-	// Parse magnet
 	mag, err := magnet.ParseMagnetUri(magnetURI)
 	if err != nil {
 		return ixt, fmt.Errorf("parse magnet: %w", err)
@@ -166,13 +163,11 @@ func parseBetorItem(ctx context.Context, i *Indexer, item *goquery.Selection) (s
 	// Year extraction: try multiple sources
 	year := extractBetorYear(torrentName, providerURL, item)
 
-	// IMDb
 	imdbLink := ""
 	if imdbID != "" {
 		imdbLink = "https://www.imdb.com/title/" + imdbID + "/"
 	}
 
-	// Date
 	var date time.Time
 	if insertedAt != "" {
 		// Try common formats
@@ -298,10 +293,8 @@ func cleanBetorTitle(raw string) string {
 	}
 	s := raw
 
-	// Remove file extensions
 	s = regexp.MustCompile(`(?i)\.(mkv|mp4|avi|torrent)$`).ReplaceAllString(s, "")
 
-	// Normalize separators
 	s = strings.ReplaceAll(s, ".", " ")
 	s = strings.ReplaceAll(s, "_", " ")
 	s = strings.ReplaceAll(s, "+", " ")
@@ -326,7 +319,6 @@ func cleanBetorTitle(raw string) string {
 	// Generic pattern: remove any "*TORRENT COM" or "*TORRENTS COM" at start
 	s = regexp.MustCompile(`(?i)^[A-Z]+TORRENTS?\s+COM\s*[-.]?\s*`).ReplaceAllString(s, "")
 
-	// Remove [UNSAFE]
 	s = regexp.MustCompile(`(?i)^\[UNSAFE\]\s*`).ReplaceAllString(s, "")
 
 	// Remove file type at start
