@@ -51,7 +51,18 @@ func ParseMagnetUri(uri string) (m Magnet, err error) {
 	}
 	dropFirst(q, "xt")
 	m.DisplayName = q.Get("dn")
+	if name, key, ok := firstDisplayName(u.RawQuery); ok {
+		// the first dn in the link wins, even when the post printed it without
+		// "=" ("&dnStick.S02E05.1080p"): sites append their own dn later
+		m.DisplayName = name
+		delete(q, key)
+	}
 	dropFirst(q, "dn")
+	for k, v := range q {
+		if len(k) > 2 && strings.EqualFold(k[:2], "dn") && len(v) == 1 && v[0] == "" {
+			delete(q, k) // another dn without "="
+		}
+	}
 	m.Trackers = q["tr"]
 	delete(q, "tr")
 	if len(q) == 0 {
@@ -102,4 +113,28 @@ func dropFirst(vs url.Values, key string) {
 	default:
 		vs[key] = sl[1:]
 	}
+}
+
+// firstDisplayName returns the first dn of the raw query in link order. A dn
+// printed without "=" arrives from url.Query as a key with no value; key is
+// that key, to drop it from Params. ok is false when the first dn is the
+// well-formed one (or there is none), which q.Get("dn") already gives.
+func firstDisplayName(rawQuery string) (name, key string, ok bool) {
+	for _, part := range strings.Split(rawQuery, "&") {
+		if len(part) < 2 || !strings.EqualFold(part[:2], "dn") {
+			continue
+		}
+		if strings.HasPrefix(part[2:], "=") {
+			return "", "", false
+		}
+		if len(part) == 2 || strings.Contains(part, "=") {
+			continue
+		}
+		k, err := url.QueryUnescape(part)
+		if err != nil {
+			continue
+		}
+		return strings.TrimSpace(k[2:]), k, true
+	}
+	return "", "", false
 }
