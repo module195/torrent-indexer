@@ -16,7 +16,7 @@ Indexador em Go 1.25 que raspa sites brasileiros de torrent e expõe JSON. É a 
 ## Mapa do código
 
 - `main.go`: lê env e monta as rotas; as dos indexers vêm de `handler.IndexerRoutes`.
-- `api/`: um arquivo por site (`bludv_ru.go`, `rede_torrent.go`, `starck_filmes.go`, `betor.go`, `torrentfilmeshds.go`, `baixarapido.go`…), mais `multi.go` (`/indexers/multi`), `capabilities.go` (`ActiveIndexers`: o registro de cada indexer, com handler, tier e capacidades; `IndexerRoutes`), `response_cache.go`, `search.go`, `post_processors.go`, `betor_dump.go`.
+- `api/`: um arquivo por site (`bludv_ru.go`, `bludv2.go`, `rede_torrent.go`, `starck_filmes.go`, `betor.go`, `torrentfilmeshds.go`, `baixarapido.go`…), mais `multi.go` (`/indexers/multi`), `capabilities.go` (`ActiveIndexers`: o registro de cada indexer, com handler, tier e capacidades; `IndexerRoutes`), `response_cache.go`, `search.go`, `post_processors.go`, `betor_dump.go`.
 - `api/testdata/<indexer>/`: HTML real usado nos testes de parser.
 - Fluxo de um `GET /indexers/<nome>`: `SkipUnsupportedQuery` (lista vazia se o indexer não aceita a consulta, IMDb ou texto) → `respCache.Wrap` (ou o cache próprio do indexer) → `stats.Track` → handler do site em `api/<site>.go` (busca a página via `requester`, parseia com goquery, pega seeders em `scrape/`) → cadeia de `PostProcessorFunc` de `api/post_processors.go` (limpeza de título, IMDb, áudio, envio ao Meilisearch, similaridade, sort/limit). `/indexers/multi` chama esses mesmos handlers em processo, por isso cache e stats valem nos dois caminhos.
 - `requester/`: HTTP + FlareSolverr/Byparr (pool de sessões). `scrape/`: seeders via UDP trackers. `search/meilisearch.go`. `schema/`: `IndexedTorrent`, regex de áudio. `monitoring/prometheus.go`: métricas.
@@ -25,7 +25,7 @@ Indexador em Go 1.25 que raspa sites brasileiros de torrent e expõe JSON. É a 
 
 - `GET /indexers/<nome>`, `GET /indexers/multi?q=..&indexers=..&deadline_ms=..`, `GET /sources?v=2`, `GET /search` (só Meilisearch).
 - Header `X-Cache: HIT|MISS|SHARED|BYPASS`; `nocache=1` pula o cache de resposta.
-- Tiers em `api/capabilities.go`: primary (bludv_ru, rede_torrent, starck-filmes, betor), secondary (torrentfilmeshds), reserve (torrent-dos-filmes, comando_torrents, baixarapido).
+- Tiers em `api/capabilities.go`: primary (bludv_ru, rede_torrent, starck-filmes, betor), secondary (bludv2, torrentfilmeshds), reserve (torrent-dos-filmes, comando_torrents, baixarapido).
 - Mudou JSON ou rota? Use `/mudar-contrato`: atualiza o README ("API for aggregating clients"), roda o `revisor-contrato` e acompanha o guindex.
 
 ## Regras
