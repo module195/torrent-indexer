@@ -8,7 +8,7 @@ OUT="buscas-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$OUT"
 UA="torrent-indexer-teste/1.0"
 
-INDEXERS="torrent-dos-filmes comando_torrents rede_torrent torrentfilmeshds bludv_ru baixarapido"
+INDEXERS="torrent-dos-filmes comando_torrents rede_torrent torrentfilmeshds bludv_ru bludv2 baixarapido"
 
 # nome|consulta texto|imdb
 CASOS=(

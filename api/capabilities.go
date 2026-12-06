@@ -18,9 +18,9 @@ import (
 )
 
 // IndexerCapability is everything the service knows about one indexer: its
-// route, which queries it can answer, its tier and its cache. Only betor and
-// bludv_ru accept IMDb IDs; bludv_ru finds one because its posts link the
-// IMDb page and the WordPress search reads the post body.
+// route, which queries it can answer, its tier and its cache. Only betor,
+// bludv_ru and bludv2 accept IMDb IDs; the BluDV sites find one because their
+// posts link the IMDb page and the WordPress search reads the post body.
 type IndexerCapability struct {
 	Name string
 	// Label is the name shown to people (guindex passes it to AIOStreams).
@@ -62,7 +62,10 @@ const (
 //
 // Tiers follow the 27/10/2026 comparison (RELATORIO-comparar-indexers.md):
 // bludv_ru, torrent-dos-filmes and comando_torrents publish the same posts
-// with the same magnets, and so do rede_torrent and baixarapido.
+// with the same magnets, and so do rede_torrent and baixarapido. bludv2 has
+// the same titles as bludv_ru but often other releases (06/12/2026: 0 to 75%
+// of its magnets also on bludv_ru), so it is no reserve; it starts as a
+// secondary until its timings in /sources?v=2 justify waiting for it.
 var ActiveIndexers = []IndexerCapability{
 	{Name: "bludv_ru", Label: "BluDV", SupportsText: true, SupportsIMDb: true, Tier: TierPrimary,
 		meta: &bludvRu, handle: (*Indexer).HandlerBludvRuIndexer},
@@ -72,6 +75,8 @@ var ActiveIndexers = []IndexerCapability{
 		meta: &starck_filmes, handle: (*Indexer).HandlerStarckFilmesIndexer},
 	{Name: "betor", Label: "BeTor", SupportsIMDb: true, Tier: TierPrimary,
 		meta: &betor, handle: (*Indexer).HandlerBetorIndexer},
+	{Name: "bludv2", Label: "BluDV 2", SupportsText: true, SupportsIMDb: true, Tier: TierSecondary,
+		meta: &bludv2, handle: (*Indexer).HandlerBludv2Indexer},
 	{Name: "torrentfilmeshds", Label: "Torrent Filmes HDs", SupportsText: true, Tier: TierSecondary,
 		meta: &torrentFilmesHDs, handle: (*Indexer).HandlerTorrentFilmesHDsIndexer, cached: (*Indexer).TorrentFilmesHDsCached},
 	{Name: "torrent-dos-filmes", Label: "Torrent dos Filmes", SupportsText: true, Tier: TierReserve, ReserveFor: "bludv_ru",
