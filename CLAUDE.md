@@ -4,13 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 # torrent-indexer (fork module195)
 
-Indexador em Go 1.25 que raspa sites brasileiros de torrent e expõe JSON. É a fonte de busca do **guindex** (addon Stremio, repo `module195/guindex`), que entrega streams via TorBox/Real-Debrid e é consumido pelo AIOStreams.
+Indexador em Go 1.26 que raspa sites brasileiros de torrent e expõe JSON. É a fonte de busca do **guindex** (addon Stremio, repo `module195/guindex`), que entrega streams via TorBox/Real-Debrid e é consumido pelo AIOStreams.
 
 ## Comandos
 
 - Build: `go build ./...` · Rodar: `go run main.go` (porta 7006, métricas em 8081)
 - Testes: `go test -race -shuffle=on ./...` (é o que o CI roda). Um teste só: `go test -race -run 'Test_activeIndexersMatchIndexerNames' ./api/`
-- Lint: `make lint` (golangci-lint `@latest`, config em `.golangci.yml`; o CI fixa a v2.13.2). O CI também falha se `go mod tidy` mudar algo: rode-o e commite o resultado (a mensagem do CI fala em `make format`, que não existe no Makefile)
+- Lint: `make lint` (golangci-lint `@latest`, config em `.golangci.yml`; o CI fixa a v2.13.2). O CI também falha se `go mod tidy` mudar algo: rode-o e commite o resultado
 - Stack completa: `MEILI_MASTER_KEY=... docker compose up -d --build` → http://localhost:8080 (indexer + Redis + FlareSolverr + Meilisearch v1.55)
 
 ## Mapa do código

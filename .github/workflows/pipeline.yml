@@ -17,11 +17,10 @@ jobs:
   go-lint:
     name: Lint Go code
     runs-on: ubuntu-latest
-    # O golangci-lint v2.13.2 foi compilado com um Go anterior ao 1.27 e não
-    # lê os pacotes da biblioteca padrão do 1.27 (export data v5). O lint fica
-    # no 1.25 até subir o golangci-lint; os testes rodam no 1.27, como o
-    # Dockerfile.
-    container: golang:1.25
+    # O golangci-lint v2.13.2 não lê os pacotes da biblioteca padrão do Go
+    # 1.27.5 (export data v5). O lint fica no 1.26, o Go do go.mod, até subir
+    # o golangci-lint; os testes rodam no 1.27, como o Dockerfile.
+    container: golang:1.26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -40,7 +39,7 @@ jobs:
         run: |
           git status --porcelain
           if [ -n "$(git status --porcelain)" ]; then
-            echo 'To fix this check, run "make format" and commit the changes'
+            echo 'To fix this check, run "go mod tidy" and commit the changes'
             exit 1
           fi
 
@@ -64,6 +63,16 @@ jobs:
         continue-on-error: ${{contains(matrix.go_version, 'beta') || contains(matrix.go_version, 'rc')}}
         run: go test -shuffle=on -race -cover ./... -v
 
+  # Vulnerabilidades conhecidas nos módulos e na biblioteca padrão que o código
+  # de fato alcança. Fica fora do `needs` do build: avisa sem travar a release.
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    container: golang:1.27
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
   binaries:
     name: Build binaries
     needs: [go, go-lint]
@@ -72,7 +81,7 @@ jobs:
       contents: write # o GoReleaser cria a release nas tags
     container: goreleaser/goreleaser:v2.11.1
     env:
-      # go.mod exige Go 1.25; permite que o Go da imagem baixe o toolchain certo
+      # go.mod exige Go 1.26; permite que o Go da imagem baixe o toolchain certo
       GOTOOLCHAIN: auto
     steps:
       - name: Checkout Code
@@ -168,7 +177,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: .github/workflows/pipeline.dockerfile
+          file: docker/pipeline.dockerfile
           platforms: linux/amd64,linux/386,linux/arm/v6,linux/arm/v7,linux/arm64,linux/riscv64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
