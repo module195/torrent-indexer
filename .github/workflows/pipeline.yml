@@ -17,9 +17,10 @@ jobs:
   go-lint:
     name: Lint Go code
     runs-on: ubuntu-latest
-    # Mesmo Go dos testes e do Dockerfile. O binário do golangci-lint v2.13.2
-    # é compilado com o Go 1.27 e lê os pacotes dele.
-    container: golang:1.27
+    # O golangci-lint v2.13.2 não lê os pacotes da biblioteca padrão do Go
+    # 1.27.5 (export data v5). O lint fica no 1.26, o Go do go.mod, até subir
+    # o golangci-lint; os testes rodam no 1.27, como o Dockerfile.
+    container: golang:1.26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
