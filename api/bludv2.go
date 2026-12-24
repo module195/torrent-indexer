@@ -20,6 +20,11 @@ import (
 // bludv2 is bludv2.com, a BluDV site on its own WordPress theme
 // ("bludv-2026"). It publishes the same titles as bludv.ru, often with other
 // releases and magnets (06/12/2026 comparison), so it is not a mirror.
+//
+// Not in ActiveIndexers since 24/12/2026: the site moved to bludv4.com and its
+// download buttons now open an ad page (/gate/go/<id>) instead of a magnet.
+// The parser is kept, with its tests, for when the magnets are back on the
+// page: add the entry back and update the URL.
 var bludv2 = IndexerMeta{
 	Label:       "bludv2",
 	URL:         utils.GetIndexerURLFromEnv("INDEXER_BLUDV2_URL", "https://bludv2.com"),
@@ -88,6 +93,10 @@ func (i *Indexer) HandlerBludv2Indexer(w http.ResponseWriter, r *http.Request) {
 	indexedTorrents := utils.ParallelFlatMap(links, func(link string) ([]schema.IndexedTorrent, error) {
 		return getTorrentsBludv2(ctx, i, link)
 	})
+	if err := checkListing(ctx, bludv2, page, doc, len(links), len(indexedTorrents)); err != nil {
+		i.writeIndexerError(w, bludv2.Label, err)
+		return
+	}
 	if imdbID != "" {
 		for k := range indexedTorrents {
 			if indexedTorrents[k].IMDB == "" {

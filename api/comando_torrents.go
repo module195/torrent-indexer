@@ -74,8 +74,9 @@ func (i *Indexer) HandlerComandoIndexer(w http.ResponseWriter, r *http.Request) 
 
 	var links []string
 	doc.Find("article").Each(func(i int, s *goquery.Selection) {
-		link, _ := s.Find("h2.entry-title > a").Attr("href")
-		links = append(links, link)
+		if link, _ := s.Find("h2.entry-title > a").Attr("href"); link != "" {
+			links = append(links, link)
+		}
 	})
 
 	// if no links were indexed, expire the document in cache
@@ -86,6 +87,10 @@ func (i *Indexer) HandlerComandoIndexer(w http.ResponseWriter, r *http.Request) 
 	indexedTorrents := utils.ParallelFlatMap(links, func(link string) ([]schema.IndexedTorrent, error) {
 		return getTorrents(ctx, i, link, url)
 	})
+	if err := checkListing(ctx, metadata, page, doc, len(links), len(indexedTorrents)); err != nil {
+		i.writeIndexerError(w, metadata.Label, err)
+		return
+	}
 
 	i.writeIndexerResults(w, r, indexedTorrents)
 }

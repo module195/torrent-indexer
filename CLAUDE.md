@@ -25,12 +25,14 @@ Indexador em Go 1.26 que raspa sites brasileiros de torrent e expõe JSON. É a 
 
 - `GET /indexers/<nome>`, `GET /indexers/multi?q=..&indexers=..&deadline_ms=..`, `GET /sources?v=2`, `GET /search` (só Meilisearch).
 - Header `X-Cache: HIT|MISS|SHARED|BYPASS`; `nocache=1` pula o cache de resposta.
-- Tiers em `api/capabilities.go`: primary (bludv_ru, rede_torrent, starck-filmes, betor), secondary (bludv2, torrentfilmeshds), reserve (torrent-dos-filmes, comando_torrents, baixarapido).
+- Tiers em `api/capabilities.go`: primary (bludv_ru, rede_torrent, starck-filmes, betor), secondary (torrentfilmeshds), reserve (torrent-dos-filmes, comando_torrents, baixarapido).
 - Mudou JSON ou rota? Use `/mudar-contrato`: atualiza o README ("API for aggregating clients"), roda o `revisor-contrato` e acompanha o guindex.
 
 ## Regras
 
 - Novo indexer: use a skill `novo-indexer-scraper`. O registro é uma entrada em `ActiveIndexers`; rota, cache e `indexer_names` saem dela.
+- Site mudado conta como falha (`api/listing_check.go`): todo indexer novo define `EmptyResults` no `IndexerMeta` (seletor da página "nada encontrado" do site, com amostra `busca-vazia.html`) e chama `checkListing`.
+- `bludv2` está fora do `ActiveIndexers` desde 24/12/2026 (o site escondeu os magnets); o parser e os testes ficaram.
 - Parser sempre testado contra HTML salvo em `api/testdata/`, nunca contra o site ao vivo.
 - Não tire `respCache.Wrap`/`stats.Track` de `IndexerRoutes`: o `/sources?v=2` e o cache dependem deles.
 - Respostas externas devem ter limite de tamanho e timeout (auditoria de segurança 28/10).

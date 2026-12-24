@@ -219,3 +219,28 @@ func Test_lookupIMDBByTitleAndYear(t *testing.T) {
 		}
 	}
 }
+
+// Tema novo (torrentfilmeshd12.com, 24/12/2026).
+func Test_torrentFilmesHDs_newTheme(t *testing.T) {
+	links := extractTorrentFilmesHDsLinks(loadTorrentFilmesHDsFixture(t, "v2-busca-the-boys.html"))
+	if len(links) != 5 || links[0] != "https://www.torrentfilmeshd12.com/the-boys-5a-temporada-2026/" {
+		t.Errorf("links = %v", links)
+	}
+	for file, want := range map[string]string{
+		"v2-o-instituto-2a-temporada-2026.html":           "O Instituto 2ª Temporada (2026)",
+		"v2-homem-aranha-um-novo-dia-2026.html":           "Homem-Aranha: Um Novo Dia (2026)",
+		"v2-the-boys-5a-temporada-2026-sem-magnet.html":   "The Boys 5ª Temporada (2026)",
+		"lupin-4a-temporada-2026.html" /* tema antigo */ : "Lupin 4ª Temporada (2026) Torrent Dual Áudio Download",
+	} {
+		doc := loadTorrentFilmesHDsFixture(t, file)
+		if got := torrentFilmesHDsPageTitle(doc); got != want {
+			t.Errorf("%s: title = %q, want %q", file, got, want)
+		}
+		if strings.HasPrefix(file, "v2-") && getPublishedDateFromMeta(doc).IsZero() {
+			t.Errorf("%s: no date", file)
+		}
+	}
+	if n := len(tfhdsFixtureReleases(t, "v2-the-boys-5a-temporada-2026-sem-magnet.html")); n != 0 {
+		t.Errorf("%d releases in a post without magnets", n)
+	}
+}

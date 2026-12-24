@@ -75,6 +75,7 @@ func Test_goldenListingLinks(t *testing.T) {
 		{"rede_torrent", "pagina-2.html", extractRedeTorrentLinks},
 		{"starck_filmes", "home.html", extractStarckFilmesLinks},
 		{"torrentfilmeshds", "busca-lupin.html", extractTorrentFilmesHDsLinks},
+		{"torrentfilmeshds", "v2-busca-the-boys.html", extractTorrentFilmesHDsLinks},
 	}
 	for _, c := range cases {
 		t.Run(c.site+"/"+c.file, func(t *testing.T) {
@@ -121,6 +122,12 @@ func Test_goldenTitlePages(t *testing.T) {
 			assertGolden(t, "page_torrentfilmeshds_"+strings.TrimSuffix(f, ".html"), tfhdsFixtureReleases(t, f))
 		})
 	}
+	// tema novo, fora de tfhdsFixtures para não mudar a base da cadeia
+	for _, f := range []string{"v2-homem-aranha-um-novo-dia-2026.html", "v2-o-instituto-2a-temporada-2026.html"} {
+		t.Run("torrentfilmeshds/"+f, func(t *testing.T) {
+			assertGolden(t, "page_torrentfilmeshds_"+strings.TrimSuffix(f, ".html"), tfhdsFixtureReleases(t, f))
+		})
+	}
 	for _, f := range baixarApidoFixtures {
 		t.Run("baixarapido/"+f, func(t *testing.T) {
 			torrents, err := parseBaixarApidoPage(loadFixtureDoc(t, "baixarapido", f), baixarApidoFixtureLink(f))
@@ -157,7 +164,7 @@ type tfhdsGolden struct {
 // getTorrentsTorrentFilmesHDs (o parse fica dentro do handler).
 func tfhdsFixtureReleases(t testing.TB, file string) []tfhdsGolden {
 	doc := loadFixtureDoc(t, "torrentfilmeshds", file)
-	title := strings.TrimSpace(doc.Find(".titulo").First().Text())
+	title := torrentFilmesHDsPageTitle(doc)
 	var out []tfhdsGolden
 	doc.Find("a[href^='magnet:']").Each(func(_ int, s *goquery.Selection) {
 		href, _ := s.Attr("href")

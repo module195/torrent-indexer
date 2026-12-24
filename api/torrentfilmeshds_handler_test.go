@@ -100,7 +100,7 @@ func TestTorrentFilmesHDsNoCache(t *testing.T) {
 	var hits atomic.Int32
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
-		_, _ = w.Write([]byte("<html><body><p>nada encontrado</p></body></html>"))
+		_, _ = w.Write([]byte(`<html><body><div class="film-grid"><div class="empty-state">nada encontrado</div></div></body></html>`))
 	}))
 	defer site.Close()
 	i := newTfhdsTestIndexer(t, site)

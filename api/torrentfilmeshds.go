@@ -25,9 +25,13 @@ import (
 
 var torrentFilmesHDs = IndexerMeta{
 	Label:       "torrentfilmeshds",
-	URL:         utils.GetIndexerURLFromEnv("INDEXER_TORRENTFILMESHDS_URL", "https://www.torrentfilmehds.net"),
+	URL:         utils.GetIndexerURLFromEnv("INDEXER_TORRENTFILMESHDS_URL", "https://www.torrentfilmeshd12.com"),
 	SearchURL:   "?s=",
 	PagePattern: "page/%s/",
+
+	EmptyResults: ".film-grid .empty-state",
+	// posts published up to about June 2026 have an empty download block
+	PostsWithoutMagnet: true,
 }
 
 // singleflight para coalescer requests idênticos concorrentes
@@ -217,6 +221,9 @@ func (i *Indexer) fetchTorrentFilmesHDs(ctx context.Context, q, page string) (Re
 	}
 
 	if len(links) == 0 {
+		if err := checkListing(ctx, torrentFilmesHDs, page, doc, 0, 0); err != nil {
+			return Response{}, err
+		}
 		logging.Info().Str("url", targetURL).Msg("No links found")
 		return Response{Results: []schema.IndexedTorrent{}, Count: 0}, nil
 	}
@@ -240,7 +247,8 @@ func extractTorrentFilmesHDsLinks(doc *goquery.Document) []string {
 	seen := make(map[string]bool)
 	var links []string
 
-	doc.Find(".item > a[href]").Each(func(_ int, s *goquery.Selection) {
+	// card do tema novo (torrentfilmeshd12.com) e do antigo
+	doc.Find("a.film-card-link[href], .item > a[href]").Each(func(_ int, s *goquery.Selection) {
 		href, exists := s.Attr("href")
 		if !exists || href == "" {
 			return
@@ -263,34 +271,37 @@ func extractTorrentFilmesHDsLinks(doc *goquery.Document) []string {
 	return links
 }
 
+// torrentFilmesHDsPageTitle devolve o título do post sem o sufixo de SEO:
+// "O Instituto 2ª Temporada (2026)".
+func torrentFilmesHDsPageTitle(doc *goquery.Document) string {
+	// tema antigo: .titulo (o h1 era o logo)
+	if title := strings.TrimSpace(doc.Find(".titulo").First().Text()); title != "" {
+		return title
+	}
+	// tema novo: <h1>Nome (ano) <span class="title-suffix">Torrent Dual Áudio Download</span></h1>
+	title := ""
+	doc.Find("h1").EachWithBreak(func(_ int, s *goquery.Selection) bool {
+		if strings.Contains(s.AttrOr("class", ""), "logo") {
+			return true
+		}
+		h1 := s.Clone()
+		h1.Find(".title-suffix").Remove()
+		title = strings.Join(strings.Fields(h1.Text()), " ")
+		return title == ""
+	})
+	if title == "" {
+		title = strings.TrimSpace(doc.Find("title").First().Text())
+	}
+	return title
+}
+
 func getTorrentsTorrentFilmesHDs(ctx context.Context, i *Indexer, link string) ([]schema.IndexedTorrent, error) {
 	doc, err := getDocument(ctx, i, link, torrentFilmesHDs.URL)
 	if err != nil {
 		return nil, err
 	}
 
-	// Título: prioriza .titulo (o h1 do site é o logo)
-	title := strings.TrimSpace(doc.Find(".titulo").First().Text())
-	if title == "" {
-		// Fallback: h1 que não seja o logo
-		doc.Find("h1").Each(func(_ int, s *goquery.Selection) {
-			if title != "" {
-				return
-			}
-			cls, _ := s.Attr("class")
-			if strings.Contains(cls, "logo") {
-				return
-			}
-			title = strings.TrimSpace(s.Text())
-		})
-	}
-	if title == "" {
-		// Último recurso: title tag, removendo sufixos comuns
-		rawTitle := strings.TrimSpace(doc.Find("title").Text())
-		title = strings.TrimSuffix(rawTitle, " - TorrentFilmesHDs.org")
-		title = strings.TrimSuffix(title, " | TorrentFilmesHDs.org")
-		title = strings.TrimSpace(title)
-	}
+	title := torrentFilmesHDsPageTitle(doc)
 
 	// ano entre parênteses primeiro: "Blade Runner 2049 (2017)"
 	year := ""

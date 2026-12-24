@@ -22,6 +22,8 @@ var torrent_dos_filmes = IndexerMeta{
 	URL:         utils.GetIndexerURLFromEnv("INDEXER_TORRENT_DOS_FILMES_URL", "https://torrentdosfilmes-v2.xyz/"),
 	SearchURL:   "?s=",
 	PagePattern: "category/dublado/page/%s",
+
+	EmptyResults: ".titleGeral",
 }
 
 func (i *Indexer) HandlerTorrentDosFilmesIndexer(w http.ResponseWriter, r *http.Request) {
@@ -59,8 +61,9 @@ func (i *Indexer) HandlerTorrentDosFilmesIndexer(w http.ResponseWriter, r *http.
 
 	var links []string
 	doc.Find(".post").Each(func(i int, s *goquery.Selection) {
-		link, _ := s.Find("div.title > a").Attr("href")
-		links = append(links, link)
+		if link, _ := s.Find("div.title > a").Attr("href"); link != "" {
+			links = append(links, link)
+		}
 	})
 
 	// if no links were indexed, expire the document in cache
@@ -71,6 +74,10 @@ func (i *Indexer) HandlerTorrentDosFilmesIndexer(w http.ResponseWriter, r *http.
 	indexedTorrents := utils.ParallelFlatMap(links, func(link string) ([]schema.IndexedTorrent, error) {
 		return getTorrentsTorrentDosFilmes(ctx, i, link, url)
 	})
+	if err := checkListing(ctx, metadata, page, doc, len(links), len(indexedTorrents)); err != nil {
+		i.writeIndexerError(w, metadata.Label, err)
+		return
+	}
 
 	i.writeIndexerResults(w, r, indexedTorrents)
 }
