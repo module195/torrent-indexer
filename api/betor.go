@@ -107,7 +107,7 @@ func (i *Indexer) HandlerBetorIndexer(w http.ResponseWriter, r *http.Request) {
 		indexedTorrents = append(indexedTorrents, ixt)
 	}
 
-	i.writeIndexerResults(w, r, indexedTorrents)
+	i.writeIndexerResults(w, r, metadata.Label, indexedTorrents)
 }
 
 func parseBetorItem(ctx context.Context, i *Indexer, item *goquery.Selection) (schema.IndexedTorrent, error) {

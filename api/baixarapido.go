@@ -306,7 +306,7 @@ func (i *Indexer) HandlerBaixarApidoIndexer(w http.ResponseWriter, r *http.Reque
 	})
 
 	// Temporada/episódio tirados da query viram filtro (o FilterBy já sabe ler).
-	i.writeIndexerResults(w, withSeasonEpisodeParams(r, bq.season, bq.episode), allTorrents)
+	i.writeIndexerResults(w, withSeasonEpisodeParams(r, bq.season, bq.episode), metadata.Label, allTorrents)
 }
 
 // withSeasonEpisodeParams devolve r com season/episode da query quando quem

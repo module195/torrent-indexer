@@ -92,7 +92,7 @@ func (i *Indexer) HandlerComandoIndexer(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	i.writeIndexerResults(w, r, indexedTorrents)
+	i.writeIndexerResults(w, r, metadata.Label, indexedTorrents)
 }
 
 func getTorrents(ctx context.Context, i *Indexer, link, referer string) ([]schema.IndexedTorrent, error) {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/module195/torrent-indexer/logging"
 	"github.com/module195/torrent-indexer/magnet"
+	"github.com/module195/torrent-indexer/monitoring"
 	"github.com/module195/torrent-indexer/schema"
 	"github.com/module195/torrent-indexer/utils"
 )
@@ -109,6 +110,8 @@ type MultiHandler struct {
 	// response. Such a call takes no limiter slot, and a secondary that has
 	// one joins the foreground (see markCachedJobs).
 	CacheProbe func(ctx context.Context, indexer string, query url.Values) bool
+	// Metrics, when set, counts the calls by outcome.
+	Metrics *monitoring.Metrics
 }
 
 // cacheProbeTimeout bounds the cache lookups of a request; the jobs not
@@ -130,7 +133,8 @@ type multiCall struct {
 	DurationMs int64  `json:"duration_ms"`
 	Cache      string `json:"cache,omitempty"` // X-Cache of the sub-call
 	// skipped: unknown_indexer | imdb_not_supported | text_not_supported |
-	// reserve (its primary is in the request and healthy);
+	// reserve (its primary is in the request and healthy) | unhealthy (a
+	// primary marked unhealthy, with a reserve answering q in its place);
 	// timeout: not_started when the call was still queued at the deadline;
 	// background: a secondary still running (or not_started) when the
 	// primaries were done, left to fill the response cache
@@ -159,6 +163,8 @@ type multiJob struct {
 	// cached: the response cache already has its answer, so it runs without
 	// taking a slot of the limiter (a replay costs no site or solver time)
 	cached bool
+	// replaced: an unhealthy primary with a reserve for q in this request
+	replaced bool
 }
 
 type multiResult struct {
@@ -195,6 +201,14 @@ func (h *MultiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		forward[k] = v
 	}
 
+	// one reading per indexer for the whole request: were a primary to come
+	// back between two readings, it and its reserve could each be skipped
+	// for the other
+	healthy := map[string]bool{}
+	for _, name := range names {
+		healthy[name] = h.Stats.Healthy(name)
+	}
+
 	calls := make([]multiCall, 0, len(queries)*len(names))
 	var jobs []multiJob
 	for _, q := range queries {
@@ -206,12 +220,13 @@ func (h *MultiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				c.State, c.Reason = "skipped", "unknown_indexer"
 			} else if ok, reason := capab.Supports(q); !ok {
 				c.State, c.Reason = "skipped", reason
-			} else if !allTiers && capab.Tier == TierReserve && h.primaryCovers(capab.ReserveFor, names, q) {
+			} else if !allTiers && capab.Tier == TierReserve && h.primaryCovers(capab.ReserveFor, healthy, q) {
 				c.State, c.Reason = "skipped", "reserve"
 			} else {
 				jobs = append(jobs, multiJob{
 					idx: len(calls), name: name, q: q, route: route,
 					background: !allTiers && capab.Tier == TierSecondary,
+					replaced:   !allTiers && capab.Tier == TierPrimary && !healthy[name] && h.reserveCovers(name, healthy, q),
 				})
 			}
 			calls = append(calls, c)
@@ -219,6 +234,17 @@ func (h *MultiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.markCachedJobs(r, jobs, forward)
+
+	// A primary that is out isn't called again when a reserve answers in its
+	// place: the run would only cost time and FlareSolverr sessions. A cached
+	// answer still counts, it costs nothing.
+	jobs = slices.DeleteFunc(jobs, func(j multiJob) bool {
+		if !j.replaced || j.cached {
+			return false
+		}
+		calls[j.idx].State, calls[j.idx].Reason = "skipped", "unhealthy"
+		return true
+	})
 
 	// The response waits for the foreground calls only; with none (say,
 	// indexers=torrentfilmeshds) the secondaries are the foreground.
@@ -304,6 +330,7 @@ collect:
 	}
 
 	logMultiCalls(calls, partial, deadline, time.Since(started))
+	h.countCalls(calls)
 
 	merged := mergeMultiResults(calls, results)
 	sortParams := url.Values{}
@@ -406,19 +433,48 @@ func (h *MultiHandler) dispatch(deadlineCtx context.Context, base *http.Request,
 
 // primaryCovers reports whether primary will answer q in this request, so a
 // reserve that mirrors it can be skipped: it was asked for, has a route,
-// supports q and is healthy.
-func (h *MultiHandler) primaryCovers(primary string, names []string, q string) bool {
-	if primary == "" || !slices.Contains(names, primary) || h.routes[primary] == nil {
+// supports q and is healthy. healthy has an entry for each indexer asked for.
+func (h *MultiHandler) primaryCovers(primary string, healthy map[string]bool, q string) bool {
+	if !healthy[primary] || h.routes[primary] == nil {
 		return false
 	}
 	capab, ok := capabilityFor(primary)
 	if !ok {
 		return false
 	}
-	if ok, _ := capab.Supports(q); !ok {
-		return false
+	ok, _ = capab.Supports(q)
+	return ok
+}
+
+// reserveCovers reports whether a healthy reserve of primary runs for q in
+// this request, so an unhealthy primary can be left alone.
+func (h *MultiHandler) reserveCovers(primary string, healthy map[string]bool, q string) bool {
+	return slices.ContainsFunc(ActiveIndexers, func(c IndexerCapability) bool {
+		if c.Tier != TierReserve || c.ReserveFor != primary || !healthy[c.Name] || h.routes[c.Name] == nil {
+			return false
+		}
+		ok, _ := c.Supports(q)
+		return ok
+	})
+}
+
+// countCalls adds the calls of one request to multi_calls_total. The label
+// values are bounded: an unknown indexer name and an indexer's error text
+// come from outside and are left out.
+func (h *MultiHandler) countCalls(calls []multiCall) {
+	if h.Metrics == nil {
+		return
 	}
-	return h.Stats.Healthy(primary)
+	for _, c := range calls {
+		name, reason := c.Indexer, c.Reason
+		if reason == "unknown_indexer" {
+			name = "unknown"
+		}
+		if c.State == "error" {
+			reason = ""
+		}
+		h.Metrics.MultiCalls.WithLabelValues(name, c.State, reason).Inc()
+	}
 }
 
 // markCachedJobs marks the jobs whose response is already cached. They run

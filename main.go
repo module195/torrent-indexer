@@ -163,7 +163,7 @@ func main() {
 			}
 		}
 		logging.Info().Str("url", dumpURL).Dur("interval", interval).Msg("Enabling betor dump sync")
-		(&handler.BetorDumpSync{URL: dumpURL, Interval: interval, Search: searchIndex, Redis: redis}).Start(context.Background())
+		(&handler.BetorDumpSync{URL: dumpURL, Interval: interval, Search: searchIndex, Redis: redis, Metrics: metrics}).Start(context.Background())
 	}
 
 	indexers := handler.NewIndexers(icfg, redis, metrics, req, searchIndex, magnetMetadataAPI)
@@ -189,6 +189,7 @@ func main() {
 
 	// Phase 3: per-indexer health/latency for /sources?v=2 (in-memory only)
 	stats := handler.NewIndexerStats()
+	prometheus.MustRegister(stats)
 	indexerRoutes := handler.IndexerRoutes(indexers, respCache, stats)
 
 	indexerMux.HandleFunc("/", handler.HandlerIndex)
@@ -202,6 +203,7 @@ func main() {
 	multi.WarmCache = respCache != nil
 	multi.CacheProbe = handler.MultiCacheProbe(respCache, indexers)
 	multi.Stats = stats
+	multi.Metrics = metrics
 	indexerMux.Handle("/indexers/multi", multi)
 	indexerMux.Handle("/sources", handler.NewSourcesHandler(stats, searchIndex, handler.Features{
 		Multi:         true,

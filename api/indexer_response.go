@@ -37,11 +37,20 @@ func (i *Indexer) postProcess(r *http.Request, torrents []schema.IndexedTorrent)
 	return torrents
 }
 
+// countEmpty counts a run whose site listed nothing. A site that changed its
+// layout without tripping checkListing shows up here as a rate that jumps.
+func (i *Indexer) countEmpty(label string, listed int) {
+	if listed == 0 && i.metrics != nil {
+		i.metrics.IndexerEmpty.WithLabelValues(label).Inc()
+	}
+}
+
 // writeIndexerResults post-processes what the site listed and writes the
 // Response. IndexedCount is what the site listed before the filters: the
 // response cache reads it to tell "everything filtered out" from "the page
 // listed nothing" (see responseCacheTTL).
-func (i *Indexer) writeIndexerResults(w http.ResponseWriter, r *http.Request, scraped []schema.IndexedTorrent) {
+func (i *Indexer) writeIndexerResults(w http.ResponseWriter, r *http.Request, label string, scraped []schema.IndexedTorrent) {
+	i.countEmpty(label, len(scraped))
 	results := i.postProcess(r, scraped)
 	if results == nil {
 		results = []schema.IndexedTorrent{}

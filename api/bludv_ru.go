@@ -118,7 +118,7 @@ func (i *Indexer) HandlerBludvRuIndexer(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	i.writeIndexerResults(w, r, indexedTorrents)
+	i.writeIndexerResults(w, r, bludvRu.Label, indexedTorrents)
 }
 
 func extractBludvRuLinks(doc *goquery.Document) []string {

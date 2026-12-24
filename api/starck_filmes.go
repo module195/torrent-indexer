@@ -77,7 +77,7 @@ func (i *Indexer) HandlerStarckFilmesIndexer(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	i.writeIndexerResults(w, r, indexedTorrents)
+	i.writeIndexerResults(w, r, metadata.Label, indexedTorrents)
 }
 
 // extractStarckFilmesLinks returns the title pages listed on a home or search

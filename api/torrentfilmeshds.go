@@ -153,6 +153,8 @@ func (i *Indexer) HandlerTorrentFilmesHDsIndexer(w http.ResponseWriter, r *http.
 	// quem fez o scrape já enviou.
 	if !fetchedHere {
 		r = withoutSearchIndexing(r)
+	} else {
+		i.countEmpty(torrentFilmesHDs.Label, len(resp.Results))
 	}
 	resp.Results = i.postProcess(r, resp.Results)
 	resp.Count = len(resp.Results)

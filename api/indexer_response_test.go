@@ -15,7 +15,7 @@ func Test_writeIndexerResults(t *testing.T) {
 	i := &Indexer{postProcessors: []PostProcessorFunc{dropAll}}
 
 	w := httptest.NewRecorder()
-	i.writeIndexerResults(w, httptest.NewRequest("GET", "/indexers/x?q=a", nil), []schema.IndexedTorrent{{Title: "a"}, {Title: "b"}})
+	i.writeIndexerResults(w, httptest.NewRequest("GET", "/indexers/x?q=a", nil), "x", []schema.IndexedTorrent{{Title: "a"}, {Title: "b"}})
 
 	if ct := w.Header().Get("Content-Type"); ct != "application/json" {
 		t.Fatalf("Content-Type = %q", ct)

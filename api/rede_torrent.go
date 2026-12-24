@@ -93,7 +93,7 @@ func (i *Indexer) HandlerRedeTorrentIndexer(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	i.writeIndexerResults(w, r, indexedTorrents)
+	i.writeIndexerResults(w, r, metadata.Label, indexedTorrents)
 }
 
 // redeTorrentListingURL monta a URL da busca ou da listagem. A busca vai para
