@@ -29,10 +29,10 @@ func statsWithout(names ...string) *IndexerStats {
 func Test_multiSkipsUnhealthyPrimaryWithReserve(t *testing.T) {
 	ok := fakeIndexer(schema.IndexedTorrent{Title: "A", InfoHash: "aaaa"})
 	routes := map[string]http.HandlerFunc{
-		"bludv_ru": ok, "torrent-dos-filmes": ok, "comando_torrents": ok, "starck-filmes": ok,
+		"bludv_ru": ok, "torrent-dos-filmes": ok, "starck-filmes": ok,
 	}
-	const all = "&indexers=bludv_ru,torrent-dos-filmes,comando_torrents,starck-filmes"
-	reserves := []string{"torrent-dos-filmes", "comando_torrents"}
+	const all = "&indexers=bludv_ru,torrent-dos-filmes,starck-filmes"
+	reserves := []string{"torrent-dos-filmes"}
 	for name, tt := range map[string]struct {
 		out    []string
 		target string
@@ -40,7 +40,7 @@ func Test_multiSkipsUnhealthyPrimaryWithReserve(t *testing.T) {
 	}{
 		"text goes to the reserves": {
 			[]string{"bludv_ru"}, "q=matrix" + all,
-			map[string]string{"bludv_ru": "skipped:unhealthy", "torrent-dos-filmes": "ok:", "comando_torrents": "ok:"},
+			map[string]string{"bludv_ru": "skipped:unhealthy", "torrent-dos-filmes": "ok:"},
 		},
 		"no reserve in the request": {
 			[]string{"bludv_ru"}, "q=matrix&indexers=bludv_ru",
@@ -107,7 +107,7 @@ multi_calls_total{indexer="unknown",reason="unknown_indexer",state="skipped"} 2
 }
 
 func Test_indexerStatsCollector(t *testing.T) {
-	s := statsWithout("comando_torrents")
+	s := statsWithout("baixarapido")
 	if n := testutil.CollectAndCount(s); n != 2*len(ActiveIndexers) {
 		t.Fatalf("%d metrics, want 2 per indexer", n)
 	}

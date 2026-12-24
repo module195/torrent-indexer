@@ -22,8 +22,7 @@ import (
 // route, which queries it can answer, its tier and its cache. Only betor,
 // bludv_ru and torrent-dos-filmes accept IMDb IDs; the last two find one
 // because their posts link the IMDb page and the WordPress search reads the
-// post body. baixarapido ignores an ID and lists the latest posts, and
-// comando_torrents couldn't be checked behind Cloudflare (24/12/2026).
+// post body. baixarapido ignores an ID and lists the latest posts.
 type IndexerCapability struct {
 	Name string
 	// Label is the name shown to people (guindex passes it to AIOStreams).
@@ -64,9 +63,10 @@ const (
 // indexer that has them, and clients read this order as priority.
 //
 // Tiers follow the 27/10/2026 comparison (RELATORIO-comparar-indexers.md):
-// bludv_ru, torrent-dos-filmes and comando_torrents publish the same posts
-// with the same magnets, and so do rede_torrent and baixarapido. bludv2 is
-// out since 24/12/2026, when its site hid the magnets (see bludv2.go).
+// bludv_ru and torrent-dos-filmes publish the same posts with the same
+// magnets, and so do rede_torrent and baixarapido. Out since 24/12/2026, with
+// the parsers kept: bludv2, whose site hid the magnets (see bludv2.go), and
+// comando_torrents, behind Cloudflare (see comando_torrents.go).
 var ActiveIndexers = []IndexerCapability{
 	{Name: "bludv_ru", Label: "BluDV", SupportsText: true, SupportsIMDb: true, Tier: TierPrimary,
 		meta: &bludvRu, handle: (*Indexer).HandlerBludvRuIndexer},
@@ -80,8 +80,6 @@ var ActiveIndexers = []IndexerCapability{
 		meta: &torrentFilmesHDs, handle: (*Indexer).HandlerTorrentFilmesHDsIndexer, cached: (*Indexer).TorrentFilmesHDsCached},
 	{Name: "torrent-dos-filmes", Label: "Torrent dos Filmes", SupportsText: true, SupportsIMDb: true, Tier: TierReserve, ReserveFor: "bludv_ru",
 		meta: &torrent_dos_filmes, handle: (*Indexer).HandlerTorrentDosFilmesIndexer},
-	{Name: "comando_torrents", Label: "Comando", SupportsText: true, Tier: TierReserve, ReserveFor: "bludv_ru",
-		meta: &comando, handle: (*Indexer).HandlerComandoIndexer},
 	{Name: "baixarapido", Label: "Baixa Rápido", SupportsText: true, Tier: TierReserve, ReserveFor: "rede_torrent",
 		meta: &baixarapido, handle: (*Indexer).HandlerBaixarApidoIndexer},
 }

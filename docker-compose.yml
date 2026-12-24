@@ -1,4 +1,4 @@
-# Compose de referência: indexer + Redis + FlareSolverr + Meilisearch.
+# Compose de referência: indexer + Redis + Meilisearch.
 # Uso: docker compose up -d --build   →  http://localhost:8080/
 services:
   torrent-indexer:
@@ -18,12 +18,14 @@ services:
       - no-new-privileges:true
     depends_on:
       - redis
-      - flaresolverr
       - meilisearch
     environment:
       - LOG_LEVEL=1 # 0=debug, 1=info, 2=warn, 3=error
       - REDIS_HOST=redis
-      - FLARESOLVERR_ADDRESS=http://flaresolverr:8191
+      ## FlareSolverr (opcional, desligado): nenhum indexer ativo precisa dele.
+      ## Para ligar, suba também o serviço abaixo:
+      ## FLARESOLVERR_ADDRESS=http://flaresolverr:8191 docker compose --profile flaresolverr up -d
+      - FLARESOLVERR_ADDRESS=${FLARESOLVERR_ADDRESS:-}
       - FLARESOLVERR_POOL_SIZE=5
       # Recria as sessões do pool se o FlareSolverr reiniciar
       - FLARESOLVERR_HEALTHCHECK_SECONDS=60
@@ -61,7 +63,9 @@ services:
       - indexer
 
   flaresolverr:
+    # Opcional: só sobe com "--profile flaresolverr".
     # Resolve o desafio do Cloudflare nos sites que o exigem.
+    profiles: [flaresolverr]
     # Alternativa: ghcr.io/thephaseless/byparr (detetado sozinho, sem sessões).
     # Versão fixa (o Dependabot propõe as novas).
     image: ghcr.io/flaresolverr/flaresolverr:v3.5.2
