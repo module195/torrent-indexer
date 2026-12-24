@@ -1,18 +1,29 @@
-# Mantém atualizados os SHAs das Actions e os digests das imagens, que agora
-# estão fixados (pipeline.yml, Dockerfile, pipeline.dockerfile, compose).
+# Mantém atualizados os SHAs das Actions, os digests das imagens (pipeline.yml,
+# Dockerfile, docker/pipeline.dockerfile, compose) e os módulos Go.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+  # O dockerfile do pipeline fica em /docker e não em /.github/workflows: lá o
+  # Dependabot não consegue abrir PR ("invalid or unauthorized changes").
   - package-ecosystem: docker
     directories:
       - /
-      - /.github/workflows
+      - /docker
     schedule:
       interval: weekly
   - package-ecosystem: docker-compose
     directory: /
     schedule:
       interval: weekly
+  # Um PR por semana com os módulos Go (patch e minor juntos); versão maior
+  # vem em PR próprio.
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      go-minor-patch:
+        update-types: ["minor", "patch"]
