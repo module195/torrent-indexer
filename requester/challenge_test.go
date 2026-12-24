@@ -16,6 +16,7 @@ func TestHasChallange(t *testing.T) {
 		{"<title>Just a moment...</title>", true},
 		{"<TITLE>JUST A MOMENT</TITLE>", true},
 		{"<html><head><title>Just a moment&hellip;</title></head></html>", true},
+		{"<html lang=\"pt-BR\"><head><title>Um momento…</title></head></html>", true},
 		{"<head><title>Attention Required! | Cloudflare</title>", true},
 		{"<title>DDoS-Guard</title>", true},
 		{"<html><body>Lupin S01E01 1080p</body></html>", false},
