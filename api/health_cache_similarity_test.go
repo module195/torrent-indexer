@@ -15,8 +15,7 @@ func Test_AddSimilarityCheckIMDbQuery(t *testing.T) {
 		{Title: "Oppenheimer 2023 1080p", IMDB: "https://www.imdb.com/title/tt15398776/"},
 		{Title: "Oppenheimer 2023 720p", IMDB: "https://www.imdb.com/title/tt153987760/"},
 	}
-	r := httptest.NewRequest(http.MethodGet, "/indexers/betor?q=tt15398776", nil)
-	out := AddSimilarityCheck(nil, r, torrents)
+	out := AddSimilarityCheck(nil, &SearchQuery{Q: "tt15398776"}, torrents)
 	if len(out) != 3 {
 		t.Fatalf("IMDb queries are not filtered: got %d results", len(out))
 	}

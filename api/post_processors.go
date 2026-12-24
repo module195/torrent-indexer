@@ -2,11 +2,8 @@ package handler
 
 import (
 	"cmp"
-	"context"
 	"fmt"
 	"html"
-	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -22,7 +19,7 @@ import (
 )
 
 // CleanupTitleWebsites removes unwanted characters from the title
-func CleanupTitleWebsites(_ *Indexer, _ *http.Request, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
+func CleanupTitleWebsites(_ *Indexer, _ *SearchQuery, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
 	for i := range torrents {
 		torrents[i].Title = utils.TruncateRunes(splitGluedRelease(utils.RemoveKnownWebsites(html.UnescapeString(torrents[i].Title))), utils.MaxTitleRunes)
 		torrents[i].OriginalTitle = utils.TruncateRunes(html.UnescapeString(torrents[i].OriginalTitle), utils.MaxTitleRunes)
@@ -66,7 +63,7 @@ func splitGluedRelease(title string) string {
 
 // PropagateIMDB fills the empty IMDb link of a result with the link of other
 // results of the same work (same title core and year).
-func PropagateIMDB(_ *Indexer, _ *http.Request, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
+func PropagateIMDB(_ *Indexer, _ *SearchQuery, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
 	ptrs := make([]*schema.IndexedTorrent, len(torrents))
 	for i := range torrents {
 		ptrs[i] = &torrents[i]
@@ -141,7 +138,7 @@ func propagateIMDB(torrents []*schema.IndexedTorrent) {
 	}
 }
 
-func AppendAudioTags(_ *Indexer, _ *http.Request, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
+func AppendAudioTags(_ *Indexer, _ *SearchQuery, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
 	for i, it := range torrents {
 		if it.Title == "" {
 			continue
@@ -163,26 +160,10 @@ func AppendAudioTags(_ *Indexer, _ *http.Request, torrents []schema.IndexedTorre
 	return torrents
 }
 
-type skipSearchIndexingKey struct{}
-
-// withoutSearchIndexing marks r so SendToSearchIndexer leaves the torrents
-// alone: a replay of a cached result was already sent when it was scraped.
-func withoutSearchIndexing(r *http.Request) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), skipSearchIndexingKey{}, true))
-}
-
-func searchIndexingSkipped(r *http.Request) bool {
-	if r == nil {
-		return false
-	}
-	skip, _ := r.Context().Value(skipSearchIndexingKey{}).(bool)
-	return skip
-}
-
 // SendToSearchIndexer sends the indexed torrents to the search indexer
-func SendToSearchIndexer(i *Indexer, r *http.Request, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
+func SendToSearchIndexer(i *Indexer, q *SearchQuery, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
 	// nothing to do when Meilisearch is not configured or there is nothing to index
-	if i.search == nil || i.search.BaseURL == "" || len(torrents) == 0 || searchIndexingSkipped(r) {
+	if i.search == nil || i.search.BaseURL == "" || len(torrents) == 0 || (q != nil && q.skipIndexing) {
 		return torrents
 	}
 	// Upsert without empty fields, as the betor dump does: replacing the whole
@@ -218,7 +199,7 @@ func SendToSearchIndexer(i *Indexer, r *http.Request, torrents []schema.IndexedT
 // magnet states for itself (xl= or a size in the release name), when there is
 // one: a page lists the sizes of all its releases, and pairing them with the
 // magnets by position goes wrong whenever the counts differ.
-func PreferReleaseSize(_ *Indexer, _ *http.Request, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
+func PreferReleaseSize(_ *Indexer, _ *SearchQuery, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
 	for i, it := range torrents {
 		if s := releaseSize(it.MagnetLink, stripAudioSuffix(it.Title)); s != "" {
 			torrents[i].Size = s
@@ -231,12 +212,12 @@ func PreferReleaseSize(_ *Indexer, _ *http.Request, torrents []schema.IndexedTor
 // give, from the magnet metadata already stored. What isn't stored yet is
 // fetched in the background for the next searches: asking the BitTorrent
 // network here would hold the response for seconds.
-func FullfilMissingMetadata(i *Indexer, r *http.Request, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
-	if r == nil || !i.magnetMetadataAPI.IsEnabled() {
+func FullfilMissingMetadata(i *Indexer, q *SearchQuery, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
+	if !i.magnetMetadataAPI.IsEnabled() {
 		return torrents
 	}
 
-	seriesRequest := positiveIntParam(r, "season") > 0 || positiveIntParam(r, "episode") > 0
+	seriesRequest := q.Season > 0 || q.Episode > 0
 	hashes := make([]string, 0, len(torrents))
 	missing := map[string]int{} // hash -> position in torrents
 	for idx, it := range torrents {
@@ -253,7 +234,7 @@ func FullfilMissingMetadata(i *Indexer, r *http.Request, torrents []schema.Index
 			missing[hash] = idx
 		}
 	}
-	found := i.magnetMetadataAPI.Lookup(r.Context(), hashes)
+	found := i.magnetMetadataAPI.Lookup(q.ctx, hashes)
 	for _, hash := range hashes {
 		idx := missing[hash]
 		if m := found[hash]; m != nil {
@@ -323,10 +304,7 @@ func needsFileList(it schema.IndexedTorrent, seriesRequest bool) bool {
 	return isMultiEpisodeRelease(it.OriginalTitle)
 }
 
-func FallbackPostTitle(i *Indexer, r *http.Request, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
-	if r == nil {
-		return torrents
-	}
+func FallbackPostTitle(i *Indexer, q *SearchQuery, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
 	emptyTitles := 0
 
 	for idx := range torrents {
@@ -340,7 +318,8 @@ func FallbackPostTitle(i *Indexer, r *http.Request, torrents []schema.IndexedTor
 	}
 
 	if emptyTitles > 0 && !i.magnetMetadataAPI.IsEnabled() {
-		logging.WarnWithRequest(r).
+		logging.Warn().
+			Str("q", q.Q).
 			Int("empty_titles", emptyTitles).
 			Msg("Some torrents have empty titles. Consider setting up MAGNET_METADATA_API (recommended) or set FALLBACK_TITLE_ENABLED=true.")
 	}
@@ -348,12 +327,8 @@ func FallbackPostTitle(i *Indexer, r *http.Request, torrents []schema.IndexedTor
 	return torrents
 }
 
-func AddSimilarityCheck(i *Indexer, r *http.Request, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
-	if r == nil {
-		return torrents
-	}
-	q := r.URL.Query().Get("q")
-	if id, isIMDb := IMDbIDFromQuery(q); isIMDb {
+func AddSimilarityCheck(i *Indexer, q *SearchQuery, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
+	if id, isIMDb := IMDbIDFromQuery(q.Q); isIMDb {
 		// An IMDb ID has no text to compare titles with: score by the ID
 		// itself, so these results don't sink to the bottom of a merged
 		// list (/indexers/multi) and get cut first by limit.
@@ -367,7 +342,7 @@ func AddSimilarityCheck(i *Indexer, r *http.Request, torrents []schema.IndexedTo
 		sortBySimilarity(torrents)
 		return torrents
 	}
-	qNorm := normalize(q)
+	qNorm := normalize(q.Q)
 
 	// Season, episode and year in the query ("The Boys S05E03", "The Boys
 	// temporada 5 episodio 3", "Duna Parte Dois 2024") are checked against
@@ -399,14 +374,14 @@ func AddSimilarityCheck(i *Indexer, r *http.Request, torrents []schema.IndexedTo
 	}
 
 	// Filter low similarity, unless filter_results=false
-	if q != "" && filterResults(r) {
+	if q.Q != "" && !q.KeepAll {
 		threshold := defaultMinSimilarity
 		if episodeQuery {
 			// Query has episode: require either boost (0.5) or high base similarity
 			threshold = 0.45
 		}
-		if minSim, ok := minSimilarityParam(r); ok {
-			threshold = minSim
+		if q.MinSimilarity != nil {
+			threshold = *q.MinSimilarity
 		}
 		torrents = utils.Filter(torrents, func(it schema.IndexedTorrent) bool {
 			// A release that names only other seasons (the 6ª Temporada
@@ -569,22 +544,6 @@ func sortBySimilarity(torrents []schema.IndexedTorrent) {
 // ~0.29, close spellings and translations of the title score 0.4+).
 const defaultMinSimilarity float32 = 0.35
 
-// filterResults reads "filter_results"; only an explicit false turns the
-// similarity filter off.
-func filterResults(r *http.Request) bool {
-	v, err := strconv.ParseBool(r.URL.Query().Get("filter_results"))
-	return err != nil || v
-}
-
-// minSimilarityParam reads "min_similarity" (0 to 1).
-func minSimilarityParam(r *http.Request) (float32, bool) {
-	v, err := strconv.ParseFloat(r.URL.Query().Get("min_similarity"), 32)
-	if err != nil || v < 0 || v > 1 {
-		return 0, false
-	}
-	return float32(v), true
-}
-
 var accentReplacer = strings.NewReplacer(
 	"á", "a", "à", "a", "ã", "a", "â", "a",
 	"é", "e", "è", "e", "ê", "e",
@@ -649,43 +608,25 @@ func extractMainTitle(title string) string {
 func isLetterOrDigit(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 // ApplyLimit limits the number of results based on the "limit" query parameter
-func ApplyLimit(_ *Indexer, r *http.Request, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
-	if r == nil {
-		return torrents
+func ApplyLimit(_ *Indexer, q *SearchQuery, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
+	if q.Limit > 0 && len(torrents) > q.Limit {
+		return torrents[:q.Limit]
 	}
-	limitStr := r.URL.Query().Get("limit")
-	if limitStr == "" {
-		return torrents
-	}
-
-	limit, err := strconv.Atoi(limitStr)
-	if err != nil || limit <= 0 {
-		return torrents
-	}
-
-	if len(torrents) > limit {
-		return torrents[:limit]
-	}
-
 	return torrents
 }
 
 // ApplySorting sorts the results based on "sortBy" and "sortDirection" query parameters
-func ApplySorting(_ *Indexer, r *http.Request, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
-	if r == nil {
-		return torrents
-	}
-	slices.SortFunc(torrents, torrentComparator(r.URL.Query()))
+func ApplySorting(_ *Indexer, q *SearchQuery, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
+	slices.SortFunc(torrents, torrentComparator(q))
 	return torrents
 }
 
 // torrentComparator returns the ordering requested by the "sortBy" and
 // "sortDirection" query parameters. Shared by ApplySorting and /indexers/multi.
-func torrentComparator(params url.Values) func(i, j schema.IndexedTorrent) int {
-	sortBy := params.Get("sortBy")
-	q := params.Get("q")
+func torrentComparator(q *SearchQuery) func(i, j schema.IndexedTorrent) int {
+	sortBy := q.SortBy
 	if sortBy == "" {
-		if q == "" {
+		if q.Q == "" {
 			sortBy = "date"
 		} else {
 			// for search queries, default to sorting by similarity
@@ -693,8 +634,7 @@ func torrentComparator(params url.Values) func(i, j schema.IndexedTorrent) int {
 		}
 	}
 
-	sortDirection := params.Get("sortDirection")
-	ascending := sortDirection == "asc"
+	ascending := q.SortDirection == "asc"
 
 	return func(i, j schema.IndexedTorrent) int {
 		var cmp int
@@ -764,35 +704,8 @@ func releaseHasQuality(title, quality string) bool {
 }
 
 // FilterBy filters the results based on various query parameters
-func FilterBy(_ *Indexer, r *http.Request, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
-	if r == nil {
-		return torrents
-	}
-	audioParam := r.URL.Query().Get("audio")
-	yearParam := r.URL.Query().Get("year")
-	imdbParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("imdb")))
-	season := positiveIntParam(r, "season")
-	episode := positiveIntParam(r, "episode")
-	quality := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("quality")))
-
-	var requestedAudioTags []string
-	if audioParam != "" {
-		parts := strings.Split(audioParam, ",")
-		for _, p := range parts {
-			if t := audioFilterTag(p); t != "" {
-				requestedAudioTags = append(requestedAudioTags, t)
-			}
-		}
-	}
-
-	// accept a full imdb link too, and compare IDs exactly (tt1234567 != tt12345678)
-	if id := reIMDbIDInText.FindString(imdbParam); id != "" {
-		imdbParam = id
-	} else if id := reIMDbIDInText.FindString("tt" + imdbParam); id != "" {
-		imdbParam = id // bare digits: 0903747
-	}
-
-	if len(requestedAudioTags) == 0 && yearParam == "" && imdbParam == "" && season == 0 && episode == 0 && quality == "" {
+func FilterBy(_ *Indexer, q *SearchQuery, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
+	if len(q.Audio) == 0 && q.Year == "" && q.IMDb == "" && q.Season == 0 && q.Episode == 0 && q.Quality == "" {
 		return torrents
 	}
 
@@ -800,7 +713,7 @@ func FilterBy(_ *Indexer, r *http.Request, torrents []schema.IndexedTorrent) []s
 	// name of its own (magnet without dn, title taken from the page) is most
 	// likely one more episode, not the pack the page title announces.
 	episodePages := map[string]bool{}
-	if episode > 0 {
+	if q.Episode > 0 {
 		for _, it := range torrents {
 			if it.Details != "" && len(parseReleaseInfo(it.Title).episodes) > 0 {
 				episodePages[it.Details] = true
@@ -809,10 +722,10 @@ func FilterBy(_ *Indexer, r *http.Request, torrents []schema.IndexedTorrent) []s
 	}
 
 	return utils.Filter(torrents, func(it schema.IndexedTorrent) bool {
-		if len(requestedAudioTags) > 0 {
+		if len(q.Audio) > 0 {
 			hasAudio := false
 			for _, audio := range it.Audio {
-				if slices.Contains(requestedAudioTags, strings.ToLower(audio.String())) {
+				if slices.Contains(q.Audio, strings.ToLower(audio.String())) {
 					hasAudio = true
 					break
 				}
@@ -823,32 +736,32 @@ func FilterBy(_ *Indexer, r *http.Request, torrents []schema.IndexedTorrent) []s
 		}
 
 		// Filter by resolution (quality=2160p, 4k, 1080p...)
-		if quality != "" && !releaseHasQuality(it.Title, quality) {
+		if q.Quality != "" && !releaseHasQuality(it.Title, q.Quality) {
 			return false
 		}
 
-		if yearParam != "" {
-			if it.Year != yearParam {
+		if q.Year != "" {
+			if it.Year != q.Year {
 				return false
 			}
 		}
 
-		if imdbParam != "" {
-			if reIMDbIDInText.FindString(strings.ToLower(it.IMDB)) != imdbParam {
+		if q.IMDb != "" {
+			if reIMDbIDInText.FindString(strings.ToLower(it.IMDB)) != q.IMDb {
 				return false
 			}
 		}
 
 		// Filter by season / episode
-		if season > 0 || episode > 0 {
+		if q.Season > 0 || q.Episode > 0 {
 			info := parseReleaseInfo(it.Title)
-			if episode > 0 && len(info.episodes) == 0 && episodePages[it.Details] && titleFromPage(it) {
+			if q.Episode > 0 && len(info.episodes) == 0 && episodePages[it.Details] && titleFromPage(it) {
 				return false
 			}
 			if info.empty() {
 				info = parseReleaseInfo(it.OriginalTitle)
 			}
-			if !info.matches(season, episode) {
+			if !info.matches(q.Season, q.Episode) {
 				return false
 			}
 		}
@@ -889,15 +802,6 @@ func audioFilterTag(v string) string {
 		return a.String()
 	}
 	return t
-}
-
-// positiveIntParam reads a query param that must be a positive integer; 0 means absent or invalid.
-func positiveIntParam(r *http.Request, name string) int {
-	n, err := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get(name)))
-	if err != nil || n <= 0 {
-		return 0
-	}
-	return n
 }
 
 var (

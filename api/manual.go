@@ -146,8 +146,9 @@ func (i *Indexer) HandlerManualIndexer(w http.ResponseWriter, r *http.Request) {
 	indexed := len(torrents)
 
 	// q, filters, sorting and limit work as on the other indexers
+	query := parseSearchQuery(ctx, r.URL.Query())
 	for _, p := range []PostProcessorFunc{AddSimilarityCheck, FilterBy, ApplySorting, ApplyLimit} {
-		torrents = p(i, r, torrents)
+		torrents = p(i, query, torrents)
 	}
 
 	w.Header().Set("Content-Type", "application/json")

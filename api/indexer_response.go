@@ -30,9 +30,9 @@ func (i *Indexer) writeIndexerError(w http.ResponseWriter, label string, err err
 }
 
 // postProcess runs the post-processor chain over the scraped torrents.
-func (i *Indexer) postProcess(r *http.Request, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
+func (i *Indexer) postProcess(q *SearchQuery, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
 	for _, processor := range i.postProcessors {
-		torrents = processor(i, r, torrents)
+		torrents = processor(i, q, torrents)
 	}
 	return torrents
 }
@@ -51,7 +51,7 @@ func (i *Indexer) countEmpty(label string, listed int) {
 // listed nothing" (see responseCacheTTL).
 func (i *Indexer) writeIndexerResults(w http.ResponseWriter, r *http.Request, label string, scraped []schema.IndexedTorrent) {
 	i.countEmpty(label, len(scraped))
-	results := i.postProcess(r, scraped)
+	results := i.postProcess(parseSearchQuery(r.Context(), r.URL.Query()), scraped)
 	if results == nil {
 		results = []schema.IndexedTorrent{}
 	}

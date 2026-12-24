@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"net/http"
 	"net/url"
 	"strings"
 
@@ -20,7 +19,7 @@ const publicTrackersPerTorrent = 10
 // or dead trackers, which makes a P2P start (and a debrid download of
 // something not cached) wait on DHT alone. Runs after SendToSearchIndexer so
 // the extra trackers stay out of the Meilisearch index.
-func AddPublicTrackers(i *Indexer, _ *http.Request, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
+func AddPublicTrackers(i *Indexer, _ *SearchQuery, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
 	var r *cache.Redis
 	if i != nil {
 		r = i.redis

@@ -1,9 +1,9 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -20,20 +20,20 @@ func Test_torrentComparatorSeedTieBreak(t *testing.T) {
 	best := schema.IndexedTorrent{Title: "best", Similarity: 0.9}
 
 	for _, dir := range []string{"desc", "asc"} {
-		cmp := torrentComparator(url.Values{"sortBy": {"similarity"}, "sortDirection": {dir}})
+		cmp := torrentComparator(&SearchQuery{SortBy: "similarity", SortDirection: dir})
 		if cmp(many, few) >= 0 {
 			t.Errorf("%s: more seeds should win a similarity tie", dir)
 		}
 	}
 
 	list := []schema.IndexedTorrent{few, best, many}
-	slices.SortStableFunc(list, torrentComparator(url.Values{"q": {"x"}}))
+	slices.SortStableFunc(list, torrentComparator(&SearchQuery{Q: "x"}))
 	if got := titlesOf(list); !slices.Equal(got, []string{"best", "many", "few"}) {
 		t.Errorf("default search order %v", got)
 	}
 
 	// sorting by seeds itself must keep the requested direction
-	if torrentComparator(url.Values{"sortBy": {"seed_count"}, "sortDirection": {"asc"}})(few, many) >= 0 {
+	if torrentComparator(&SearchQuery{SortBy: "seed_count", SortDirection: "asc"})(few, many) >= 0 {
 		t.Error("seed_count asc should put fewer seeds first")
 	}
 }
@@ -78,8 +78,8 @@ func Test_multiHandlerSeedTieBreak(t *testing.T) {
 }
 
 // paramsReq builds the request AddSimilarityCheck and FilterBy read their params from.
-func paramsReq(params url.Values) *http.Request {
-	return httptest.NewRequest(http.MethodGet, "/indexers/x?"+params.Encode(), nil)
+func paramsReq(params url.Values) *SearchQuery {
+	return parseSearchQuery(context.Background(), params)
 }
 
 func sortedTitles(torrents []schema.IndexedTorrent) []string {

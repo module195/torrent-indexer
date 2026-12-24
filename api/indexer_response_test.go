@@ -2,7 +2,6 @@ package handler
 
 import (
 	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -11,7 +10,7 @@ import (
 )
 
 func Test_writeIndexerResults(t *testing.T) {
-	dropAll := func(_ *Indexer, _ *http.Request, _ []schema.IndexedTorrent) []schema.IndexedTorrent { return nil }
+	dropAll := func(_ *Indexer, _ *SearchQuery, _ []schema.IndexedTorrent) []schema.IndexedTorrent { return nil }
 	i := &Indexer{postProcessors: []PostProcessorFunc{dropAll}}
 
 	w := httptest.NewRecorder()

@@ -148,15 +148,15 @@ func (i *Indexer) HandlerTorrentFilmesHDsIndexer(w http.ResponseWriter, r *http.
 		return
 	}
 
-	// Aplica post-processors no handler, onde o *http.Request existe. Um HIT
+	// Aplica post-processors no handler, com os parâmetros deste request. Um HIT
 	// (ou quem só esperou o singleflight) não reenvia ao Meilisearch o que
 	// quem fez o scrape já enviou.
-	if !fetchedHere {
-		r = withoutSearchIndexing(r)
-	} else {
+	query := parseSearchQuery(ctx, r.URL.Query())
+	query.skipIndexing = !fetchedHere
+	if fetchedHere {
 		i.countEmpty(torrentFilmesHDs.Label, len(resp.Results))
 	}
-	resp.Results = i.postProcess(r, resp.Results)
+	resp.Results = i.postProcess(query, resp.Results)
 	resp.Count = len(resp.Results)
 
 	body, err := json.Marshal(resp)
@@ -247,7 +247,7 @@ func (i *Indexer) fetchTorrentFilmesHDs(ctx context.Context, q, page string) (Re
 		return Response{}, fmt.Errorf("no torrents, %d of %d posts failed to open: %w", len(pageErrs), len(links), pageErrs[0])
 	}
 
-	// Post-processors são aplicados no handler (onde o *http.Request existe)
+	// Post-processors são aplicados no handler (dependem dos parâmetros de cada request)
 	return Response{
 		Results:      indexedTorrents,
 		Count:        len(indexedTorrents),

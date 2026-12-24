@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -58,9 +59,9 @@ func Test_missingMetadataDoesNotHoldTheSearch(t *testing.T) {
 	release := make(chan struct{})
 	i := NewIndexers(IndexersConfig{}, nil, nil, nil, meilisearch.NewSearchIndexer(meili.URL, "", "torrents"), slowMetadataAPI(t, release))
 
-	r := httptest.NewRequest(http.MethodGet, "/indexers/x?q=serie", nil)
+	q := parseSearchQuery(context.Background(), url.Values{"q": {"serie"}})
 	done := make(chan []schema.IndexedTorrent, 1)
-	go func() { done <- FullfilMissingMetadata(i, r, []schema.IndexedTorrent{packTorrent()}) }()
+	go func() { done <- FullfilMissingMetadata(i, q, []schema.IndexedTorrent{packTorrent()}) }()
 	select {
 	case got := <-done:
 		if len(got) != 1 || got[0].Size != "" || got[0].Title != "Serie.S01.1080p" {
@@ -102,16 +103,16 @@ func Test_storedMetadataFillsTheNextSearch(t *testing.T) {
 	release := make(chan struct{})
 	close(release)
 	i := NewIndexers(IndexersConfig{}, rds, nil, nil, nil, slowMetadataAPI(t, release))
-	r := httptest.NewRequest(http.MethodGet, "/indexers/x?q=serie", nil)
+	q := parseSearchQuery(context.Background(), url.Values{"q": {"serie"}})
 
-	FullfilMissingMetadata(i, r, []schema.IndexedTorrent{packTorrent()})
+	FullfilMissingMetadata(i, q, []schema.IndexedTorrent{packTorrent()})
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		if ok, _ := rds.Exists(ctx, key); ok {
 			break
 		}
 	}
 	other := schema.IndexedTorrent{Title: "Outro", OriginalTitle: "Outro", Size: "1 GB"}
-	got := FullfilMissingMetadata(i, r, []schema.IndexedTorrent{other, packTorrent()})
+	got := FullfilMissingMetadata(i, q, []schema.IndexedTorrent{other, packTorrent()})
 	if got[0].Title != "Outro" || got[0].Size != "1 GB" {
 		t.Errorf("complete torrent changed or moved: %+v", got[0])
 	}
