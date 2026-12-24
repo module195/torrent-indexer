@@ -45,7 +45,7 @@ type Response struct {
 	IndexedCount int                     `json:"indexed_count,omitempty"`
 }
 
-type PostProcessorFunc func(*Indexer, *http.Request, []schema.IndexedTorrent) []schema.IndexedTorrent
+type PostProcessorFunc func(*Indexer, *SearchQuery, []schema.IndexedTorrent) []schema.IndexedTorrent
 
 var GlobalPostProcessors = []PostProcessorFunc{
 	AddSimilarityCheck,     // Jaccard similarity

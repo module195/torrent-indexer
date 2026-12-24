@@ -155,7 +155,7 @@ func wantsFresh(r *http.Request) bool {
 // (search, paging, post-processing filters and sort). Anything else is
 // dropped from the request before the key is computed, so junk or repeated
 // parameters cannot mint new cache keys (S-03, auditoria 2026-11-09). A
-// handler that starts reading a new parameter must add it here.
+// handler that starts reading a new parameter must add it here (see SearchQuery).
 var cacheKeyParams = map[string]bool{
 	"q": true, "page": true, "filter_results": true, "min_similarity": true,
 	"limit": true, "sortBy": true, "sortDirection": true, "audio": true,

@@ -2,7 +2,6 @@ package handler
 
 import (
 	"fmt"
-	"net/http"
 
 	"github.com/module195/torrent-indexer/schema"
 )
@@ -12,7 +11,7 @@ import (
 // seed count and empty fields filled from the others. Runs for every indexer
 // (GlobalPostProcessors), since several sites list a torrent more than once.
 // Follows the GuIndex approach of using info_hash as the canonical key.
-func DedupByInfoHash(_ *Indexer, _ *http.Request, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
+func DedupByInfoHash(_ *Indexer, _ *SearchQuery, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
 	type entry struct {
 		torrent schema.IndexedTorrent
 		idx     int

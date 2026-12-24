@@ -333,12 +333,7 @@ collect:
 	h.countCalls(calls)
 
 	merged := mergeMultiResults(calls, results)
-	sortParams := url.Values{}
-	for k, v := range forward {
-		sortParams[k] = v
-	}
-	sortParams.Set("q", queries[0])
-	cmp := torrentComparator(sortParams)
+	cmp := torrentComparator(parseSearchQuery(r.Context(), forward).withText(queries[0]))
 	slices.SortStableFunc(merged, func(a, b multiTorrent) int {
 		return cmp(a.IndexedTorrent, b.IndexedTorrent)
 	})

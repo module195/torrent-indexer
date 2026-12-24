@@ -9,9 +9,9 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -238,9 +238,10 @@ func cloneTorrents(base []schema.IndexedTorrent) []schema.IndexedTorrent {
 }
 
 func runChain(i *Indexer, query string, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
-	r := httptest.NewRequest("GET", "/indexers/x?"+query, nil)
+	params, _ := url.ParseQuery(query)
+	q := parseSearchQuery(context.Background(), params)
 	for _, pp := range GlobalPostProcessors {
-		torrents = pp(i, r, torrents)
+		torrents = pp(i, q, torrents)
 	}
 	return torrents
 }

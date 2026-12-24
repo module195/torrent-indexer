@@ -43,14 +43,12 @@ func TestSendToSearchIndexerSkippedForReplays(t *testing.T) {
 	si, puts := upsertCountingMeili(t)
 	i := &Indexer{search: si}
 	torrents := []schema.IndexedTorrent{{Title: "x", InfoHash: "dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c", SeedCount: 3}}
-	r := httptest.NewRequest(http.MethodGet, "/indexers/torrentfilmeshds?q=x", nil)
-
-	SendToSearchIndexer(i, withoutSearchIndexing(r), torrents)
+	SendToSearchIndexer(i, &SearchQuery{Q: "x", skipIndexing: true}, torrents)
 	time.Sleep(100 * time.Millisecond)
 	if got := puts.Load(); got != 0 {
 		t.Fatalf("replay sent %d upserts, want 0", got)
 	}
-	SendToSearchIndexer(i, r, torrents)
+	SendToSearchIndexer(i, &SearchQuery{Q: "x"}, torrents)
 	if got := waitCount(puts, 1); got != 1 {
 		t.Fatalf("fresh result sent %d upserts, want 1", got)
 	}

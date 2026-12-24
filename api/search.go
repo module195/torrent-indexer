@@ -70,6 +70,7 @@ func (h *MeilisearchHandler) SearchTorrentHandler(w http.ResponseWriter, r *http
 	}
 
 	ctx := r.Context()
+	params := parseSearchQuery(ctx, r.URL.Query())
 
 	// IMDb ID (tt1234567): look it up in the imdb field instead of the titles.
 	// Every hit ties, and Meilisearch returns them oldest first: fetch them
@@ -82,7 +83,7 @@ func (h *MeilisearchHandler) SearchTorrentHandler(w http.ResponseWriter, r *http
 			http.Error(w, "Failed to search torrents", http.StatusInternalServerError)
 			return
 		}
-		results = filterAndSort(r, filterByIMDBID(results, id))
+		results = filterAndSort(params, filterByIMDBID(results, id))
 		writeSearchResults(w, results[:min(len(results), limit)])
 		return
 	}
@@ -97,7 +98,7 @@ func (h *MeilisearchHandler) SearchTorrentHandler(w http.ResponseWriter, r *http
 	// Apply the similarity filter against the query Meilisearch got: the raw
 	// one keeps punctuation ("Star Wars: Andor S02E03") that release names
 	// lack, and the right release scored below the threshold
-	results = AddSimilarityCheck(nil, withQuery(r, query), results)
+	results = AddSimilarityCheck(nil, params.withText(query), results)
 
 	// If poor results and query looks English, try Portuguese translation
 	if shouldTryTranslation(query, results) {
@@ -108,20 +109,19 @@ func (h *MeilisearchHandler) SearchTorrentHandler(w http.ResponseWriter, r *http
 				logging.WarnWithRequest(r).Err(err).Str("query", ptQueryStr).Msg("Translated search failed; keeping the original results")
 			}
 			if err == nil && len(ptResults) > 0 {
-				ptResults = AddSimilarityCheck(nil, withQuery(r, ptQueryStr), ptResults)
+				ptResults = AddSimilarityCheck(nil, params.withText(ptQueryStr), ptResults)
 
 				// Merge: keep items with good similarity against EN or PT query
-				results = mergeByBestSimilarity(results, ptResults, translationMinSimilarity(r))
+				results = mergeByBestSimilarity(results, ptResults, translationMinSimilarity(params))
 			}
 		}
 	}
 
 	// the PT search adds up to limit more
-	results = filterAndSort(r, results)
+	results = filterAndSort(params, results)
 	writeSearchResults(w, results[:min(len(results), limit)])
 }
 
-// withQuery returns a copy of r whose q is query.
 // logSearchError logs a failed Meilisearch search, unless the client gave up
 // (guindex cuts /search at its own timeout): that one says nothing about
 // Meilisearch.
@@ -132,30 +132,22 @@ func logSearchError(ctx context.Context, err error, q string) {
 	logging.Error().Err(err).Str("q", q).Msg("Meilisearch search failed")
 }
 
-func withQuery(r *http.Request, query string) *http.Request {
-	clone := r.Clone(r.Context())
-	q := clone.URL.Query()
-	q.Set("q", query)
-	clone.URL.RawQuery = q.Encode()
-	return clone
-}
-
 // filterAndSort applies the same audio/year/imdb/season/episode filters and
 // sortBy/sortDirection ordering as /indexers/<name>.
-func filterAndSort(r *http.Request, results []schema.IndexedTorrent) []schema.IndexedTorrent {
-	results = FilterBy(nil, r, results)
-	slices.SortStableFunc(results, torrentComparator(r.URL.Query()))
+func filterAndSort(q *SearchQuery, results []schema.IndexedTorrent) []schema.IndexedTorrent {
+	results = FilterBy(nil, q, results)
+	slices.SortStableFunc(results, torrentComparator(q))
 	return results
 }
 
 // translationMinSimilarity is the score a hit needs against the EN or the PT
 // query to survive the merge, following filter_results and min_similarity.
-func translationMinSimilarity(r *http.Request) float32 {
-	if !filterResults(r) {
+func translationMinSimilarity(q *SearchQuery) float32 {
+	if q.KeepAll {
 		return 0
 	}
-	if minSim, ok := minSimilarityParam(r); ok {
-		return minSim
+	if q.MinSimilarity != nil {
+		return *q.MinSimilarity
 	}
 	return 0.4
 }
@@ -210,7 +202,7 @@ func mergeByBestSimilarity(a, b []schema.IndexedTorrent, minSim float32) []schem
 		pos[key] = len(out)
 		out = append(out, it)
 	}
-	slices.SortStableFunc(out, torrentComparator(url.Values{"sortBy": {"similarity"}}))
+	slices.SortStableFunc(out, torrentComparator(&SearchQuery{SortBy: "similarity"}))
 	return out
 }
 
