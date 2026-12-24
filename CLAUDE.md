@@ -10,16 +10,16 @@ Indexador em Go 1.26 que raspa sites brasileiros de torrent e expõe JSON. É a 
 
 - Build: `go build ./...` · Rodar: `go run main.go` (porta 7006, métricas em 8081)
 - Testes: `go test -race -shuffle=on ./...` (é o que o CI roda). Um teste só: `go test -race -run 'Test_activeIndexersMatchIndexerNames' ./api/`
-- Lint: `make lint` (golangci-lint `@latest`, config em `.golangci.yml`; o CI fixa a v2.13.2). O CI também falha se `go mod tidy` mudar algo: rode-o e commite o resultado
-- Stack completa: `MEILI_MASTER_KEY=... docker compose up -d --build` → http://localhost:8080 (indexer + Redis + FlareSolverr + Meilisearch v1.55)
+- Lint: `GOTOOLCHAIN=go1.26.0 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.2 run` (mesma versão do CI; com o Go 1.27 ela acusa erros falsos de `typecheck`). O `make lint` está quebrado: instala a v1, que recusa o `.golangci.yml` no formato v2. O CI também falha se `go mod tidy` mudar algo: rode-o e commite o resultado
+- Stack completa: `MEILI_MASTER_KEY=... docker compose up -d --build` → http://localhost:8080 (indexer + Redis + FlareSolverr + Meilisearch)
 
 ## Mapa do código
 
 - `main.go`: lê env e monta as rotas; as dos indexers vêm de `handler.IndexerRoutes`.
 - `api/`: um arquivo por site (`bludv_ru.go`, `bludv2.go`, `rede_torrent.go`, `starck_filmes.go`, `betor.go`, `torrentfilmeshds.go`, `baixarapido.go`…), mais `multi.go` (`/indexers/multi`), `capabilities.go` (`ActiveIndexers`: o registro de cada indexer, com handler, tier e capacidades; `IndexerRoutes`), `response_cache.go`, `search.go`, `post_processors.go`, `betor_dump.go`.
-- `api/testdata/<indexer>/`: HTML real usado nos testes de parser.
+- `api/testdata/<indexer>/`: HTML real usado nos testes de parser. `api/testdata/golden/`: saída congelada dos parsers e da cadeia de post-processors; só regrave depois de uma mudança de comportamento aprovada, com `go test ./api -run Test_golden -update`.
 - Fluxo de um `GET /indexers/<nome>`: `SkipUnsupportedQuery` (lista vazia se o indexer não aceita a consulta, IMDb ou texto) → `respCache.Wrap` (ou o cache próprio do indexer) → `stats.Track` → handler do site em `api/<site>.go` (busca a página via `requester`, parseia com goquery, pega seeders em `scrape/`) → cadeia de `PostProcessorFunc` de `api/post_processors.go` (limpeza de título, IMDb, áudio, envio ao Meilisearch, similaridade, sort/limit). `/indexers/multi` chama esses mesmos handlers em processo, por isso cache e stats valem nos dois caminhos.
-- `requester/`: HTTP + FlareSolverr/Byparr (pool de sessões). `scrape/`: seeders via UDP trackers. `search/meilisearch.go`. `schema/`: `IndexedTorrent`, regex de áudio. `monitoring/prometheus.go`: métricas.
+- `requester/`: HTTP + FlareSolverr/Byparr (pool de sessões). `scrape/`: seeders via UDP trackers. `search/meilisearch.go`. `schema/`: `IndexedTorrent`, regex de áudio. `monitoring/prometheus.go`: métricas. `netguard/`: bloqueia hosts e trackers não públicos vindos do HTML raspado; teste que sobe um site em loopback precisa de `REQUESTER_ALLOW_PRIVATE_HOSTS=true`.
 
 ## Contrato com o guindex (não quebrar)
 
