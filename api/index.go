@@ -29,6 +29,14 @@ type IndexerMeta struct {
 	URL         string // URL is the base URL of the indexer, e.g. "https://example.com/"
 	SearchURL   string // SearchURL is the base URL for search queries, e.g. "?s="
 	PagePattern string // PagePattern for pagination, e.g. "page/%s"
+
+	// EmptyResults is a CSS selector found on the site's page for a search
+	// without results. Empty means unknown: checkListing then doesn't judge
+	// a listing without posts.
+	EmptyResults string
+	// PostsWithoutMagnet says the site keeps posts whose magnets are gone, so
+	// a search that only lists those is not a failure (see checkListing).
+	PostsWithoutMagnet bool
 }
 
 type Response struct {

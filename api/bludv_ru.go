@@ -23,6 +23,8 @@ var bludvRu = IndexerMeta{
 	URL:         utils.GetIndexerURLFromEnv("INDEXER_BLUDV_RU_URL", "https://bludv.ru"),
 	SearchURL:   "?s=",
 	PagePattern: "page/%s/",
+
+	EmptyResults: ".titleGeral",
 }
 
 func (i *Indexer) HandlerBludvRuIndexer(w http.ResponseWriter, r *http.Request) {
@@ -104,6 +106,10 @@ func (i *Indexer) HandlerBludvRuIndexer(w http.ResponseWriter, r *http.Request) 
 	indexedTorrents := utils.ParallelFlatMap(links, func(link string) ([]schema.IndexedTorrent, error) {
 		return getTorrentsBludvRu(ctx, i, link)
 	})
+	if err := checkListing(ctx, bludvRu, page, doc, len(links), len(indexedTorrents)); err != nil {
+		i.writeIndexerError(w, bludvRu.Label, err)
+		return
+	}
 	if imdbID != "" {
 		for k := range indexedTorrents {
 			if indexedTorrents[k].IMDB == "" {

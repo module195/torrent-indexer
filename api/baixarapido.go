@@ -29,6 +29,8 @@ var baixarapido = IndexerMeta{
 	URL:         utils.GetIndexerURLFromEnv("INDEXER_BAIXARAPIDO_URL", "https://baixarapido.com"),
 	SearchURL:   "/pesquisa/",
 	PagePattern: "/pesquisa/%s/pagina/%s/",
+
+	EmptyResults: "main span:contains('(0 Títulos)')",
 }
 
 const (
@@ -257,6 +259,15 @@ func (i *Indexer) HandlerBaixarApidoIndexer(w http.ResponseWriter, r *http.Reque
 	if bq.title != "" && pageParam(r) == "" && len(entries) > 0 {
 		entries = append(entries, fetchMoreBaixarApidoEntries(ctx, i, bq.title, baixarApidoPageTotal(doc))...)
 		entries = dedupBaixarApidoEntries(entries)
+	}
+
+	// Só a lista vazia: posts abertos sem nenhum magnet não contam como falha
+	// aqui, porque o budget pode acabar antes de o primeiro terminar.
+	if len(entries) == 0 {
+		if err := checkListing(ctx, metadata, page, doc, 0, 0); err != nil {
+			i.writeIndexerError(w, metadata.Label, err)
+			return
+		}
 	}
 
 	only4K := wants4K(r)

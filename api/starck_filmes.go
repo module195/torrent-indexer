@@ -22,9 +22,11 @@ import (
 // redirecting the old ones, so an outdated default keeps working.
 var starck_filmes = IndexerMeta{
 	Label:       "starck_filmes",
-	URL:         utils.GetIndexerURLFromEnv("INDEXER_STARCK_FILMES_URL", "https://starckfilmes-v29.com/"),
+	URL:         utils.GetIndexerURLFromEnv("INDEXER_STARCK_FILMES_URL", "https://starckfilmes-v37.com/"),
 	SearchURL:   "?s=",
 	PagePattern: "page/%s/",
+
+	EmptyResults: ".post-catalog .st-result",
 }
 
 func (i *Indexer) HandlerStarckFilmesIndexer(w http.ResponseWriter, r *http.Request) {
@@ -70,6 +72,10 @@ func (i *Indexer) HandlerStarckFilmesIndexer(w http.ResponseWriter, r *http.Requ
 	indexedTorrents := utils.ParallelFlatMap(links, func(link string) ([]schema.IndexedTorrent, error) {
 		return getTorrentStarckFilmes(ctx, i, link, baseURL)
 	})
+	if err := checkListing(ctx, metadata, page, doc, len(links), len(indexedTorrents)); err != nil {
+		i.writeIndexerError(w, metadata.Label, err)
+		return
+	}
 
 	i.writeIndexerResults(w, r, indexedTorrents)
 }

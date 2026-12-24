@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -189,6 +190,7 @@ func (i *Requster) fetchDocument(ctx context.Context, url, ref, key string) (io.
 		}
 	} else {
 		defer resp.Body.Close()
+		warnIfMoved(req.URL, resp.Request)
 
 		// Decompress response using httpdecompressor
 		body, err = httpdecompressor.Reader(resp)
@@ -273,6 +275,23 @@ func (i *Requster) fetchDocument(ctx context.Context, url, ref, key string) (io.
 	}
 
 	return io.NopCloser(bytes.NewReader(bodyByte)), nil
+}
+
+// warnIfMoved logs when a site redirected the request to another domain: it
+// moved, and the configured URL should follow while the redirect still works.
+func warnIfMoved(asked *neturl.URL, final *http.Request) {
+	if final == nil || final.URL == nil {
+		return
+	}
+	from, to := siteHost(asked), siteHost(final.URL)
+	if from != to {
+		logging.Warn().Str("from", from).Str("to", to).Msg("Site redirected to another domain, update its INDEXER_*_URL")
+	}
+}
+
+// siteHost is u's host without "www.", which sites add and drop freely.
+func siteHost(u *neturl.URL) string {
+	return strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
 }
 
 // UpstreamStatusError is returned when the site answered with a status that

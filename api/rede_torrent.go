@@ -25,6 +25,8 @@ var rede_torrent = IndexerMeta{
 	URL:         utils.GetIndexerURLFromEnv("INDEXER_REDE_TORRENT_URL", "https://redestorrents.com/"),
 	SearchURL:   "index.php?busca=",
 	PagePattern: "pagina/%s/",
+
+	EmptyResults: "main .alert[role='status']",
 }
 
 // redeTorrentPageConcurrency limita quantas páginas de título são abertas ao
@@ -49,7 +51,7 @@ func (i *Indexer) HandlerRedeTorrentIndexer(w http.ResponseWriter, r *http.Reque
 
 	logging.InfoWithRequest(r).Str("target_url", targetURL).Msg("Processing indexer request")
 
-	links, err := fetchRedeTorrentLinks(ctx, i, targetURL)
+	links, doc, err := fetchRedeTorrentLinks(ctx, i, targetURL)
 	if err != nil {
 		i.writeIndexerError(w, metadata.Label, err)
 		return
@@ -65,7 +67,7 @@ func (i *Indexer) HandlerRedeTorrentIndexer(w http.ResponseWriter, r *http.Reque
 				Str("url", altURL).
 				Msg("Trying fallback search")
 
-			altLinks, err := fetchRedeTorrentLinks(ctx, i, altURL)
+			altLinks, _, err := fetchRedeTorrentLinks(ctx, i, altURL)
 			if err != nil {
 				continue
 			}
@@ -86,6 +88,10 @@ func (i *Indexer) HandlerRedeTorrentIndexer(w http.ResponseWriter, r *http.Reque
 		defer func() { <-sem }()
 		return getTorrentsRedeTorrent(ctx, i, link, targetURL)
 	})
+	if err := checkListing(ctx, metadata, page, doc, len(links), len(indexedTorrents)); err != nil {
+		i.writeIndexerError(w, metadata.Label, err)
+		return
+	}
 
 	i.writeIndexerResults(w, r, indexedTorrents)
 }
@@ -108,13 +114,13 @@ func redeTorrentListingURL(metadata IndexerMeta, q, page string) string {
 	return base
 }
 
-func fetchRedeTorrentLinks(ctx context.Context, i *Indexer, targetURL string) ([]string, error) {
+func fetchRedeTorrentLinks(ctx context.Context, i *Indexer, targetURL string) ([]string, *goquery.Document, error) {
 	// a busca e a home mudam o tempo todo: fora do cache de 24 h
 	doc, err := getListingDocument(ctx, i, targetURL, "")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return extractRedeTorrentLinks(doc), nil
+	return extractRedeTorrentLinks(doc), doc, nil
 }
 
 // extractRedeTorrentLinks devolve as páginas de título de uma listagem: os

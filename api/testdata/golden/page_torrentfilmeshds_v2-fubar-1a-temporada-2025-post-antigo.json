@@ -1,0 +1,28 @@
+[
+  {
+    "Title": "FUBAR.S01.2023.1080p.x264.DUAL.WEB-DL.5.1-SF",
+    "Magnet": "magnet:?xt=urn:btih:1546fc1e5572c0b1f3b90b6164bcf414dc1bc277\u0026dn=FUBAR.S01.2023.1080p.x264.DUAL.WEB-DL.5.1-SF\u0026xl=7953160459\u0026tr=udp%3A%2F%2Ftracker.birkenwald.de%3A6969%2Fannounce\u0026tr=udp%3A%2F%2Fexplodie.org%3A6969%2Fannounce",
+    "InfoHash": "1546fc1e5572c0b1f3b90b6164bcf414dc1bc277",
+    "Size": "7.41 GB",
+    "Trackers": [
+      "udp://tracker.birkenwald.de:6969/announce",
+      "udp://explodie.org:6969/announce"
+    ],
+    "Audio": [
+      "Português"
+    ]
+  },
+  {
+    "Title": "FUBAR.S01.1080p.WEB-DL.HDR.H.265-DUAL",
+    "Magnet": "magnet:?xt=urn:btih:871201e750baef1d3806fd5ab1a72de40cd8a6bb\u0026dn=FUBAR.S01.1080p.WEB-DL.HDR.H.265-DUAL\u0026tr=udp%3a%2f%2ftracker.openbittorrent.com%3a80%2fannounce\u0026tr=udp%3a%2f%2ftracker.opentrackr.org%3a1337%2fannounce",
+    "InfoHash": "871201e750baef1d3806fd5ab1a72de40cd8a6bb",
+    "Size": "",
+    "Trackers": [
+      "udp://tracker.openbittorrent.com:80/announce",
+      "udp://tracker.opentrackr.org:1337/announce"
+    ],
+    "Audio": [
+      "Português"
+    ]
+  }
+]
