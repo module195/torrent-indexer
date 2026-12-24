@@ -43,12 +43,13 @@ func writeManualError(w http.ResponseWriter, i *Indexer, status int, err error) 
 	writeJSONError(w, status, err.Error())
 }
 
-// manualPostAllowed checks MANUAL_API_TOKEN when it is set: the POST needs
-// "Authorization: Bearer <token>". Unset keeps the endpoint open, as before.
+// manualPostAllowed checks MANUAL_API_TOKEN: the POST needs
+// "Authorization: Bearer <token>". Unset closes the POST, since the indexer
+// may be on a public address; the GET stays open.
 func manualPostAllowed(r *http.Request) bool {
 	token := os.Getenv("MANUAL_API_TOKEN")
 	if token == "" {
-		return true
+		return false
 	}
 	got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	return subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1
@@ -59,7 +60,7 @@ func (i *Indexer) HandlerManualIndexer(w http.ResponseWriter, r *http.Request) {
 
 	if r.Method == http.MethodPost {
 		if !manualPostAllowed(r) {
-			writeManualError(w, i, http.StatusUnauthorized, errors.New("missing or wrong MANUAL_API_TOKEN"))
+			writeManualError(w, i, http.StatusUnauthorized, errors.New("missing or wrong token (POST /indexers/manual needs MANUAL_API_TOKEN set on the server)"))
 			return
 		}
 		var req ManualIndexerRequest

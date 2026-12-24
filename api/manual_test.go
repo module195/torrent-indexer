@@ -31,6 +31,7 @@ func postManual(i *Indexer, body string, header ...string) *httptest.ResponseRec
 
 // Rejected before Redis is touched, so these run anywhere.
 func TestManualRejectsBadInput(t *testing.T) {
+	t.Setenv("MANUAL_API_TOKEN", "segredo")
 	i := newManualTestIndexer()
 	for name, body := range map[string]string{
 		"not a magnet": `{"magnetLink":"isto nao e um magnet"}`,
@@ -38,7 +39,7 @@ func TestManualRejectsBadInput(t *testing.T) {
 		"bad json":     `{"magnetLink":`,
 		"too big":      `{"magnetLink":"magnet:?xt=urn:btih:` + strings.Repeat("a", 40) + `&dn=` + strings.Repeat("x", 9000) + `"}`,
 	} {
-		if w := postManual(i, body); w.Code != http.StatusBadRequest {
+		if w := postManual(i, body, "Authorization", "Bearer segredo"); w.Code != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400 (%s)", name, w.Code, w.Body.String())
 		}
 	}
@@ -60,9 +61,23 @@ func TestManualToken(t *testing.T) {
 	}
 }
 
+// Without the variable the POST is closed, even with an empty bearer.
+func TestManualClosedWithoutToken(t *testing.T) {
+	t.Setenv("MANUAL_API_TOKEN", "")
+	i := newManualTestIndexer()
+	body := `{"magnetLink":"isto nao e um magnet"}`
+	if w := postManual(i, body); w.Code != http.StatusUnauthorized {
+		t.Fatalf("no header: %d, want 401", w.Code)
+	}
+	if w := postManual(i, body, "Authorization", "Bearer "); w.Code != http.StatusUnauthorized {
+		t.Fatalf("empty bearer: %d, want 401", w.Code)
+	}
+}
+
 // With Redis: concurrent POSTs all land, the same magnet is stored once and
 // q filters the list. Skipped where no Redis runs (CI).
 func TestManualConcurrentPosts(t *testing.T) {
+	t.Setenv("MANUAL_API_TOKEN", "segredo")
 	ctx := context.Background()
 	r := cache.NewRedis()
 	if err := r.SetWithExpiration(ctx, "test:ping", []byte("1"), time.Second); err != nil {
@@ -87,7 +102,7 @@ func TestManualConcurrentPosts(t *testing.T) {
 			if k%6 == 0 {
 				name = "Duna.Parte.Dois.2024.1080p"
 			}
-			postManual(i, `{"magnetLink":"magnet:?xt=urn:btih:`+hashes[k%6]+`&dn=`+name+`"}`)
+			postManual(i, `{"magnetLink":"magnet:?xt=urn:btih:`+hashes[k%6]+`&dn=`+name+`"}`, "Authorization", "Bearer segredo")
 		}(k)
 	}
 	wg.Wait()

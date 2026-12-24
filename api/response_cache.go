@@ -119,7 +119,7 @@ const noCacheParam = "nocache"
 // response and may do so. When RESPONSE_CACHE_BYPASS_TOKEN is set, only
 // callers with "Authorization: Bearer <token>" may: otherwise anyone could
 // force a new scrape of the source sites on every request. Unset keeps the
-// old behavior (anyone may), like MANUAL_API_TOKEN.
+// old behavior (anyone may).
 func freshRequested(r *http.Request, q url.Values) bool {
 	fresh := strings.Contains(strings.ToLower(r.Header.Get("Cache-Control")), "no-cache")
 	if vals, ok := q[noCacheParam]; ok {

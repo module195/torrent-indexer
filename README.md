@@ -38,6 +38,10 @@ The reference `docker-compose.yml` builds this fork and starts Redis, FlareSolve
 
 The server will be available at [http://localhost:8080/](http://localhost:8080/).
 
+### Updating Meilisearch
+
+Meilisearch doesn't start on a database written by another version, so an image bump in `docker-compose.yml` needs one extra step on a server that already has data. Back up the `meili-data` volume first (the upgrade can't be undone), then start the new image once with `MEILI_UPGRADE_DB=true` in the `meilisearch` service's `environment`, and remove the variable when `docker compose logs meilisearch` shows it is up. Without a backup worth keeping, deleting the volume also works: the betor dump and the next searches fill the index again.
+
 ## Configuration
 
 You can configure the server using the following environment variables:
@@ -66,7 +70,7 @@ You can configure the server using the following environment variables:
 - `REDIS_NAMESPACED_KEYS`: (optional) `true` prefixes Redis keys by type (`doc:`, `doc:short:`, `peers:`, `meta:`). Old keys expire on their own. Default: `false`
 - `REQUEST_TIMEOUT_MILLISECONDS`: (optional) Timeout for external scraping requests. Default: `5000`
 - `RESPONSE_CACHE_BYPASS_TOKEN`: (optional) When set, `nocache` and `Cache-Control: no-cache` are honored only with `Authorization: Bearer <token>`; without it they are ignored and the cached response is served. Default: `N/A` (anyone may bypass, as before)
-- `MANUAL_API_TOKEN`: (optional) When set, `POST /indexers/manual` needs `Authorization: Bearer <token>`. Default: `N/A` (open, as before; a warning is logged at startup)
+- `MANUAL_API_TOKEN`: (optional) `POST /indexers/manual` needs `Authorization: Bearer <token>` with this value. Default: `N/A` (the POST answers 401; the GET stays open)
 - `MEILISEARCH_ADDRESS`: (optional) The address of the MeiliSearch instance. Default: `N/A`
 - `MEILISEARCH_KEY`: (optional) The API key of the MeiliSearch instance. Default: `N/A`
 - `BETOR_DUMP`: (optional) `true` or `false` to turn the betor dump sync on or off without touching `BETOR_DUMP_URL`. `false` keeps it off even when `BETOR_DUMP_URL` is set; `true` turns it on and uses `https://catalogo-data.betor.top/items.json` when `BETOR_DUMP_URL` is empty. Needs `MEILISEARCH_ADDRESS`. Default: `N/A` (on when `BETOR_DUMP_URL` is set)

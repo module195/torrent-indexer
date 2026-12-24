@@ -142,7 +142,7 @@ func HandlerIndex(w http.ResponseWriter, r *http.Request) {
 			Manual: []EndpointDetail{
 				{
 					Method:      "POST",
-					Description: "Add a manual torrent entry to the indexer for 8 hours (header Authorization: Bearer <MANUAL_API_TOKEN> when that variable is set)",
+					Description: "Add a manual torrent entry to the indexer for 8 hours (header Authorization: Bearer <MANUAL_API_TOKEN>; disabled when that variable is not set)",
 					Body: map[string]interface{}{
 						"magnetLink": "magnet link",
 					},
