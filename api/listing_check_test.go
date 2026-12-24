@@ -76,6 +76,12 @@ func Test_checkListing_rules(t *testing.T) {
 // Through the route: three searches answered by a page the parser doesn't
 // know take the indexer out; the site's own empty page doesn't.
 func Test_changedSiteTurnsUnhealthy(t *testing.T) {
+	// AddPublicTrackers would fetch the ranked tracker list from the internet and
+	// keep it for the whole process, which changes the golden chain tests.
+	saved := GlobalPostProcessors
+	GlobalPostProcessors = nil
+	t.Cleanup(func() { GlobalPostProcessors = saved })
+
 	for _, c := range []struct {
 		file    string
 		healthy bool

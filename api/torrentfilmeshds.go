@@ -30,7 +30,7 @@ var torrentFilmesHDs = IndexerMeta{
 	PagePattern: "page/%s/",
 
 	EmptyResults: ".film-grid .empty-state",
-	// posts published up to about June 2026 have an empty download block
+	// some posts (all of The Boys, Mortal Kombat 2) have an empty download block
 	PostsWithoutMagnet: true,
 }
 

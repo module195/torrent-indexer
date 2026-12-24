@@ -123,7 +123,7 @@ func Test_goldenTitlePages(t *testing.T) {
 		})
 	}
 	// tema novo, fora de tfhdsFixtures para não mudar a base da cadeia
-	for _, f := range []string{"v2-homem-aranha-um-novo-dia-2026.html", "v2-o-instituto-2a-temporada-2026.html"} {
+	for _, f := range []string{"v2-homem-aranha-um-novo-dia-2026.html", "v2-o-instituto-2a-temporada-2026.html", "v2-fubar-1a-temporada-2025-post-antigo.html"} {
 		t.Run("torrentfilmeshds/"+f, func(t *testing.T) {
 			assertGolden(t, "page_torrentfilmeshds_"+strings.TrimSuffix(f, ".html"), tfhdsFixtureReleases(t, f))
 		})
