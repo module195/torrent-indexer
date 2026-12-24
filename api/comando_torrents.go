@@ -17,6 +17,11 @@ import (
 	"github.com/module195/torrent-indexer/utils"
 )
 
+// comando is comando1.com. Not in ActiveIndexers since 24/12/2026: the site
+// answers searches with a Cloudflare check, and it was the only site that
+// needed FlareSolverr. It publishes the same posts as bludv_ru and
+// torrent-dos-filmes, so nothing replaces it. The parser is kept for when the
+// check is gone: add the entry back.
 var comando = IndexerMeta{
 	Label:       "comando",
 	URL:         utils.GetIndexerURLFromEnv("INDEXER_COMANDO_URL", "https://comando1.com/"),

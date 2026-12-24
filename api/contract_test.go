@@ -143,7 +143,7 @@ func Test_contractSourcesV2(t *testing.T) {
 	if _, err := time.Parse(time.RFC3339, down["last_failure_at"].(string)); err != nil {
 		t.Errorf("last_failure_at is not RFC 3339: %v", err)
 	}
-	if _, ok := byName["comando_torrents"]["retry_after_s"]; ok {
+	if _, ok := byName["baixarapido"]["retry_after_s"]; ok {
 		t.Error("retry_after_s must be absent while healthy")
 	}
 }

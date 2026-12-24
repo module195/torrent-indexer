@@ -11,7 +11,7 @@ Indexador em Go 1.26 que raspa sites brasileiros de torrent e expõe JSON. É a 
 - Build: `go build ./...` · Rodar: `go run main.go` (porta 7006, métricas em 8081)
 - Testes: `go test -race -shuffle=on ./...` (é o que o CI roda). Um teste só: `go test -race -run 'Test_activeIndexersMatchIndexerNames' ./api/`
 - Lint: `GOTOOLCHAIN=go1.26.0 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.2 run` (mesma versão do CI; com o Go 1.27 ela acusa erros falsos de `typecheck`). O `make lint` está quebrado: instala a v1, que recusa o `.golangci.yml` no formato v2. O CI também falha se `go mod tidy` mudar algo: rode-o e commite o resultado
-- Stack completa: `MEILI_MASTER_KEY=... docker compose up -d --build` → http://localhost:8080 (indexer + Redis + FlareSolverr + Meilisearch)
+- Stack completa: `MEILI_MASTER_KEY=... docker compose up -d --build` → http://localhost:8080 (indexer + Redis + Meilisearch; o FlareSolverr só sobe com `--profile flaresolverr`, porque nenhum indexer ativo precisa dele)
 
 ## Mapa do código
 
@@ -25,14 +25,14 @@ Indexador em Go 1.26 que raspa sites brasileiros de torrent e expõe JSON. É a 
 
 - `GET /indexers/<nome>`, `GET /indexers/multi?q=..&indexers=..&deadline_ms=..`, `GET /sources?v=2`, `GET /search` (só Meilisearch).
 - Header `X-Cache: HIT|MISS|SHARED|BYPASS`; `nocache=1` pula o cache de resposta.
-- Tiers em `api/capabilities.go`: primary (bludv_ru, rede_torrent, starck-filmes, betor), secondary (torrentfilmeshds), reserve (torrent-dos-filmes, comando_torrents, baixarapido).
+- Tiers em `api/capabilities.go`: primary (bludv_ru, rede_torrent, starck-filmes, betor), secondary (torrentfilmeshds), reserve (torrent-dos-filmes, baixarapido).
 - Mudou JSON ou rota? Use `/mudar-contrato`: atualiza o README ("API for aggregating clients"), roda o `revisor-contrato` e acompanha o guindex.
 
 ## Regras
 
 - Novo indexer: use a skill `novo-indexer-scraper`. O registro é uma entrada em `ActiveIndexers`; rota, cache e `indexer_names` saem dela.
 - Site mudado conta como falha (`api/listing_check.go`): todo indexer novo define `EmptyResults` no `IndexerMeta` (seletor da página "nada encontrado" do site, com amostra `busca-vazia.html`) e chama `checkListing`.
-- `bludv2` está fora do `ActiveIndexers` desde 24/12/2026 (o site escondeu os magnets); o parser e os testes ficaram.
+- Fora do `ActiveIndexers` desde 24/12/2026, com o parser no repo: `bludv2` (o site escondeu os magnets) e `comando_torrents` (busca atrás do Cloudflare; mesmos posts do bludv_ru).
 - Parser sempre testado contra HTML salvo em `api/testdata/`, nunca contra o site ao vivo.
 - Não tire `respCache.Wrap`/`stats.Track` de `IndexerRoutes`: o `/sources?v=2` e o cache dependem deles.
 - Respostas externas devem ter limite de tamanho e timeout (auditoria de segurança 28/10).

@@ -19,10 +19,9 @@ Active indexers and their default addresses (checked on 24/12/2026). Each one ca
 - [betor](https://catalogo.betor.top/)
 - [torrentfilmeshds](https://www.torrentfilmeshd12.com/)
 - [torrent-dos-filmes](https://torrentdosfilmes-v2.xyz/)
-- [comando_torrents](https://comando1.com/)
 - [baixarapido](https://baixarapido.com/)
 
-`bludv2` was removed on 24/12/2026: its site (now bludv4.com) replaced the magnets with links to an ad page. It has no route anymore, and `/indexers/multi` reports it as `skipped: unknown_indexer`.
+`bludv2` was removed on 24/12/2026: its site (now bludv4.com) replaced the magnets with links to an ad page. It has no route anymore, and `/indexers/multi` reports it as `skipped: unknown_indexer`. The same goes for `comando_torrents`, removed on the same day: its searches are behind a Cloudflare check, and `bludv_ru` and `torrent-dos-filmes` publish the same posts.
 
 ## Deploy
 
@@ -34,7 +33,7 @@ cd torrent-indexer
 MEILI_MASTER_KEY=uma-chave-segura docker compose up -d --build
 ```
 
-The reference `docker-compose.yml` builds this fork and starts Redis, FlareSolverr and Meilisearch, with `RESPONSE_CACHE_TTL=5m` and `REQUEST_COALESCE=true` enabled (the settings guindex benefits from). Remove the services you don't need.
+The reference `docker-compose.yml` builds this fork and starts Redis and Meilisearch, with `RESPONSE_CACHE_TTL=5m` and `REQUEST_COALESCE=true` enabled (the settings guindex benefits from). Remove the services you don't need. No active indexer needs FlareSolverr (checked on 24/12/2026), so it only starts with `FLARESOLVERR_ADDRESS=http://flaresolverr:8191 docker compose --profile flaresolverr up -d`.
 
 The server will be available at [http://localhost:8080/](http://localhost:8080/).
 
@@ -112,7 +111,7 @@ These additions are optional: existing routes and their JSON are unchanged.
 - **`GET /indexers/multi?q=a&q=b&indexers=x,y&deadline_ms=8000`**: runs every indexer x query pair on the server (same handlers, cache and stats as `/indexers/<name>`) and answers when all finish or at the deadline, whichever comes first.
   - `q`: repeatable, up to 10 distinct values (trimmed, inner whitespace collapsed, case-insensitive dedup). Required.
   - `indexers`: comma-separated names; default: all of `indexer_names`.
-  - Tiers (from `ActiveIndexers`): **primary** (`bludv_ru`, `rede_torrent`, `starck-filmes`, `betor`) runs and is waited for; **secondary** (`torrentfilmeshds`) runs but the response doesn't wait for it: once the primaries are done it answers, and the secondary keeps going so its result reaches the response cache (`state: background`, not counted as `partial`); **reserve** (`torrent-dos-filmes` and `comando_torrents` mirror `bludv_ru`, `baixarapido` mirrors `rede_torrent`: same posts, same magnets) is skipped with `reason: reserve` while its primary is in the request, supports the query and is healthy, and called otherwise. The other way round, a primary that is not healthy is skipped with `reason: unhealthy` while a healthy reserve of it runs for the same query (since 2026-12), unless its answer is already in the response cache; without such a reserve it is still called. When a request has no primary, its secondaries are waited for as usual. `tiers=all` turns this off: every indexer runs and is waited for.
+  - Tiers (from `ActiveIndexers`): **primary** (`bludv_ru`, `rede_torrent`, `starck-filmes`, `betor`) runs and is waited for; **secondary** (`torrentfilmeshds`) runs but the response doesn't wait for it: once the primaries are done it answers, and the secondary keeps going so its result reaches the response cache (`state: background`, not counted as `partial`); **reserve** (`torrent-dos-filmes` mirrors `bludv_ru`, `baixarapido` mirrors `rede_torrent`: same posts, same magnets) is skipped with `reason: reserve` while its primary is in the request, supports the query and is healthy, and called otherwise. The other way round, a primary that is not healthy is skipped with `reason: unhealthy` while a healthy reserve of it runs for the same query (since 2026-12), unless its answer is already in the response cache; without such a reserve it is still called. When a request has no primary, its secondaries are waited for as usual. `tiers=all` turns this off: every indexer runs and is waited for.
   - `deadline_ms`: default `8000`, clamped to `500..60000`. Calls still running at the deadline keep going in the background (up to 2 min) so their result lands in the response cache for the next request. At most 16 calls run at once, taken in order: every indexer for the first `q`, then the second, and so on, so the first `q` is never the one left waiting. Every request shares two more limits: `MULTI_INDEXER_CONCURRENCY` calls per indexer and `MULTI_GLOBAL_CONCURRENCY` in total; a call whose indexer is busy is passed over for the next one and started when a slot frees. A call whose response is already in the response cache takes no slot, so late runs holding an indexer's slots don't keep a cached answer out. With `RESPONSE_CACHE_TTL` on, calls still queued at the deadline also run in the background (waiting at most 30 s for a slot) so the next request finds them cached.
   - Any other parameter (`sortBy`, `sortDirection`, `audio`, `year`, `imdb`, ...) is passed to each call and the sort is applied again to the merged list. `limit` is not passed on: it cuts the merged, sorted list only, so a torrent that ranks high only after merging isn't dropped by one indexer first.
   - Pairs an indexer can't answer are skipped instead of called (see `supports_imdb` and `supports_text` in `/sources?v=2`).
@@ -228,7 +227,6 @@ settings:
     options:
       search: Torrent-Indexer Cache
       bludv_ru: BLUDV
-      comando_torrents: Comando Torrents
       torrent-dos-filmes: Torrent dos Filmes
       starck-filmes: Starck Filmes
       rede_torrent: Rede Torrent

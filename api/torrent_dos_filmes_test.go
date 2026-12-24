@@ -86,12 +86,12 @@ func Test_fillSearchedIMDB(t *testing.T) {
 func TestIMDbQueryFallsBackToReserve(t *testing.T) {
 	ok := fakeIndexer()
 	h := NewMultiHandler(map[string]http.HandlerFunc{
-		"bludv_ru": ok, "torrent-dos-filmes": ok, "comando_torrents": ok, "baixarapido": ok, "betor": ok,
+		"bludv_ru": ok, "torrent-dos-filmes": ok, "baixarapido": ok, "betor": ok,
 	})
 	h.Stats = NewIndexerStats()
 	h.Stats.started = time.Now().Add(-startupGrace)
 	state := func() map[string]string {
-		_, p := runMulti(t, h, "/indexers/multi?q=tt10919420&indexers=bludv_ru,torrent-dos-filmes,comando_torrents,baixarapido,betor")
+		_, p := runMulti(t, h, "/indexers/multi?q=tt10919420&indexers=bludv_ru,torrent-dos-filmes,baixarapido,betor")
 		out := map[string]string{}
 		for _, c := range p.Calls {
 			out[c.Indexer] = c.State + ":" + c.Reason
@@ -105,7 +105,7 @@ func TestIMDbQueryFallsBackToReserve(t *testing.T) {
 		h.Stats.record("bludv_ru", http.StatusBadGateway, time.Second)
 	}
 	got := state()
-	if got["torrent-dos-filmes"] != "ok:" || got["comando_torrents"] != "skipped:imdb_not_supported" || got["baixarapido"] != "skipped:imdb_not_supported" {
+	if got["torrent-dos-filmes"] != "ok:" || got["baixarapido"] != "skipped:imdb_not_supported" {
 		t.Errorf("bludv_ru out: %v", got)
 	}
 }

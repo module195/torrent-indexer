@@ -152,10 +152,10 @@ func Test_responseCacheTTLPerIndexer(t *testing.T) {
 	t.Setenv("RESPONSE_CACHE_TTL_BLUDV_RU", "0")
 	t.Setenv("RESPONSE_CACHE_TTL_REDE_TORRENT", "nope")
 	cases := map[string]time.Duration{
-		"betor":            30 * time.Minute,
-		"bludv_ru":         0,
-		"rede_torrent":     5 * time.Minute, // invalid falls back to the global TTL
-		"comando_torrents": 5 * time.Minute,
+		"betor":        30 * time.Minute,
+		"bludv_ru":     0,
+		"rede_torrent": 5 * time.Minute, // invalid falls back to the global TTL
+		"baixarapido":  5 * time.Minute,
 	}
 	for label, want := range cases {
 		if got := rc.ttlFor(label); got != want {

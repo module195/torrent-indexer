@@ -503,7 +503,6 @@ func Test_multiHandlerTiers(t *testing.T) {
 	routes := map[string]http.HandlerFunc{
 		"bludv_ru":           fakeIndexer(schema.IndexedTorrent{Title: "A", InfoHash: "aaaa"}),
 		"torrent-dos-filmes": fakeIndexer(schema.IndexedTorrent{Title: "A", InfoHash: "aaaa"}),
-		"comando_torrents":   fakeIndexer(schema.IndexedTorrent{Title: "A", InfoHash: "aaaa"}),
 		"rede_torrent":       fakeIndexer(schema.IndexedTorrent{Title: "B", InfoHash: "bbbb"}),
 		"baixarapido":        fakeIndexer(schema.IndexedTorrent{Title: "B", InfoHash: "bbbb"}),
 		"torrentfilmeshds": func(w http.ResponseWriter, r *http.Request) {
@@ -511,7 +510,7 @@ func Test_multiHandlerTiers(t *testing.T) {
 			<-release
 		},
 	}
-	all := "bludv_ru,torrent-dos-filmes,comando_torrents,rede_torrent,baixarapido,torrentfilmeshds"
+	all := "bludv_ru,torrent-dos-filmes,rede_torrent,baixarapido,torrentfilmeshds"
 	states := func(p multiPayload) map[string]string {
 		out := map[string]string{}
 		for _, c := range p.Calls {
@@ -535,7 +534,6 @@ func Test_multiHandlerTiers(t *testing.T) {
 		"bludv_ru":           "ok:",
 		"rede_torrent":       "ok:",
 		"torrent-dos-filmes": "skipped:reserve",
-		"comando_torrents":   "skipped:reserve",
 		"baixarapido":        "skipped:reserve",
 	}
 	for k, v := range want {
@@ -557,7 +555,7 @@ func Test_multiHandlerTiers(t *testing.T) {
 	}
 	_, p = runMulti(t, h, "/indexers/multi?q=matrix&deadline_ms=5000&indexers="+all)
 	got = states(p)
-	if got["torrent-dos-filmes"] != "ok:" || got["comando_torrents"] != "ok:" || got["baixarapido"] != "skipped:reserve" {
+	if got["torrent-dos-filmes"] != "ok:" || got["baixarapido"] != "skipped:reserve" {
 		t.Errorf("unhealthy bludv_ru: %v", got)
 	}
 
@@ -577,7 +575,7 @@ func Test_multiHandlerTiers(t *testing.T) {
 	// tiers=all: reserves run and the secondary is waited for
 	_, p = runMulti(t, NewMultiHandler(routes), "/indexers/multi?q=matrix&deadline_ms=500&tiers=all&indexers="+all)
 	got = states(p)
-	if got["comando_torrents"] != "ok:" || got["baixarapido"] != "ok:" || got["torrentfilmeshds"] != "timeout:" || !p.Partial {
+	if got["torrent-dos-filmes"] != "ok:" || got["baixarapido"] != "ok:" || got["torrentfilmeshds"] != "timeout:" || !p.Partial {
 		t.Errorf("tiers=all: %v partial=%v", got, p.Partial)
 	}
 	if !slowRan.Load() {
