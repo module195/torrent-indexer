@@ -91,7 +91,7 @@ func main() {
 	}
 	var magnetMetadataAPI *magnet.MetadataClient
 	if os.Getenv("MAGNET_METADATA_API_ENABLED") == "true" {
-		timeout := time.Duration(utils.EnvInt("MAGNET_METADATA_API_TIMEOUT_SECONDS", 10)) * time.Second
+		timeout := time.Duration(utils.EnvInt("MAGNET_METADATA_API_TIMEOUT_SECONDS", 0)) * time.Second
 		magnetMetadataAPI = magnet.NewClient(os.Getenv("MAGNET_METADATA_API_ADDRESS"), timeout, redis)
 	}
 	metrics := monitoring.NewMetrics()

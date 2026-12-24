@@ -173,11 +173,6 @@ func getTorrentsRedeTorrent(ctx context.Context, i *Indexer, link, referer strin
 		if err != nil {
 			peer, seed = 0, 0
 		}
-		if rel.Size == "" {
-			go func() {
-				_, _ = i.magnetMetadataAPI.FetchMetadata(ctx, rel.MagnetLink)
-			}()
-		}
 
 		return schema.IndexedTorrent{
 			Title:         rel.Title,

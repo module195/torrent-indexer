@@ -130,11 +130,6 @@ func getTorrentStarckFilmes(ctx context.Context, i *Indexer, link, referer strin
 		if err != nil {
 			logging.Debug().Err(err).Str("info_hash", rel.InfoHash).Msg("Failed to get leechers and seeders")
 		}
-		if rel.Size == "" {
-			go func() {
-				_, _ = i.magnetMetadataAPI.FetchMetadata(ctx, rel.MagnetLink)
-			}()
-		}
 
 		return schema.IndexedTorrent{
 			Title:         rel.Title,

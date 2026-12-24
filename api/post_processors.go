@@ -16,6 +16,7 @@ import (
 
 	"github.com/hbollon/go-edlib"
 	"github.com/module195/torrent-indexer/logging"
+	"github.com/module195/torrent-indexer/magnet"
 	"github.com/module195/torrent-indexer/schema"
 	"github.com/module195/torrent-indexer/utils"
 )
@@ -226,53 +227,80 @@ func PreferReleaseSize(_ *Indexer, _ *http.Request, torrents []schema.IndexedTor
 	return torrents
 }
 
-// FullfilMissingMetadata fills in missing metadata for indexed torrents
+// FullfilMissingMetadata fills in the size and the file list the site didn't
+// give, from the magnet metadata already stored. What isn't stored yet is
+// fetched in the background for the next searches: asking the BitTorrent
+// network here would hold the response for seconds.
 func FullfilMissingMetadata(i *Indexer, r *http.Request, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
-	if r == nil {
-		return torrents
-	}
-	if !i.magnetMetadataAPI.IsEnabled() {
+	if r == nil || !i.magnetMetadataAPI.IsEnabled() {
 		return torrents
 	}
 
 	seriesRequest := positiveIntParam(r, "season") > 0 || positiveIntParam(r, "episode") > 0
-	return utils.ParallelFlatMap(torrents, func(it schema.IndexedTorrent) ([]schema.IndexedTorrent, error) {
+	hashes := make([]string, 0, len(torrents))
+	missing := map[string]int{} // hash -> position in torrents
+	for idx, it := range torrents {
 		if it.Size != "" && it.Title != "" && it.OriginalTitle != "" && !needsFileList(it, seriesRequest) {
-			return []schema.IndexedTorrent{it}, nil
+			continue
 		}
-		m, err := i.magnetMetadataAPI.FetchMetadata(r.Context(), it.MagnetLink)
+		m, err := magnet.ParseMagnetUri(it.MagnetLink)
 		if err != nil {
-			logging.Debug().Err(err).Str("info_hash", it.InfoHash).Msg("Magnet metadata unavailable; keeping the scraped fields")
-			return []schema.IndexedTorrent{it}, nil
+			continue
 		}
-
-		it.Size = utils.FormatBytes(m.Size)
-
-		// Use name from metadata if available as it is more accurate
-		if m.Name != "" {
-			it.Title = m.Name
+		hash := m.InfoHash.String()
+		if _, dup := missing[hash]; !dup {
+			hashes = append(hashes, hash)
+			missing[hash] = idx
 		}
-		logging.Debug().Str("info_hash", m.InfoHash).Str("size", it.Size).Msg("Retrieved metadata from MagnetMetadataAPI")
-
-		// If files are present, add them to the indexed torrent
-		if len(m.Files) > 0 {
-			it.Files = make([]schema.File, len(m.Files))
-			for i, file := range m.Files {
-				it.Files[i] = schema.File{
-					Path:      file.Path,
-					Size:      utils.FormatBytes(file.Size),
-					SizeBytes: file.Size,
-				}
-			}
+	}
+	found := i.magnetMetadataAPI.Lookup(r.Context(), hashes)
+	for _, hash := range hashes {
+		idx := missing[hash]
+		if m := found[hash]; m != nil {
+			applyMetadata(&torrents[idx], m)
+		} else {
+			i.magnetMetadataAPI.Enqueue(hash, torrents[idx].MagnetLink)
 		}
+	}
+	return torrents
+}
 
-		// If "date" is zero, use the date from metadata if available
-		if it.Date.IsZero() {
-			it.Date = m.CreatedAt
-		}
+func applyMetadata(it *schema.IndexedTorrent, m *magnet.MetadataResponse) {
+	it.Size = utils.FormatBytes(m.Size)
+	// the torrent's own name is more accurate than the one in the magnet
+	if m.Name != "" {
+		it.Title = m.Name
+	}
+	if files := metadataFiles(m); len(files) > 0 {
+		it.Files = files
+	}
+	if it.Date.IsZero() {
+		it.Date = m.CreatedAt
+	}
+}
 
-		return []schema.IndexedTorrent{it}, nil
-	})
+// maxListedFiles bounds files[] in a response. The list is cut at the end, so
+// the position of each file is still its index in the torrent.
+const maxListedFiles = 1000
+
+func metadataFiles(m *magnet.MetadataResponse) []schema.File {
+	files := make([]schema.File, 0, min(len(m.Files), maxListedFiles))
+	for _, f := range m.Files[:min(len(m.Files), maxListedFiles)] {
+		files = append(files, schema.File{Path: f.Path, Size: utils.FormatBytes(f.Size), SizeBytes: f.Size})
+	}
+	return files
+}
+
+// indexMetadata adds metadata fetched in the background to the torrent's
+// Meilisearch document, so /search has it without a new scrape.
+func (i *Indexer) indexMetadata(m *magnet.MetadataResponse) {
+	doc := map[string]any{"id": m.InfoHash, "info_hash": m.InfoHash, "size": utils.FormatBytes(m.Size)}
+	if files := metadataFiles(m); len(files) > 0 {
+		doc["files"] = files
+	}
+	if err := i.search.UpsertDocuments([]map[string]any{doc}); err != nil {
+		logging.Warn().Err(err).Str("info_hash", m.InfoHash).Msg("Failed to send magnet metadata to Meilisearch")
+	}
 }
 
 // needsFileList reports whether a torrent still lacks the files[] that let a

@@ -85,7 +85,9 @@ You can configure the server using the following environment variables:
     - This is useful for sites that do not have a title for some torrents, but can lead to misleading titles.
 - `MAGNET_METADATA_API_ENABLED`: (optional) Enable the magnet metadata API. (deploy instrucitons [here](https://github.com/felipemarinho97/magnet-metadata-api)) Default: `false`
 - `MAGNET_METADATA_API_ADDRESS`: (optional) The address of your magnet metadata API. Default: `N/A`
-- `MAGNET_METADATA_API_TIMEOUT_SECONDS`: (optional) The timeout for the magnet metadata API requests in seconds. Default: `10`
+- `MAGNET_METADATA_API_TIMEOUT_SECONDS`: (optional) The timeout for the magnet metadata API requests in seconds. Default: `50` (the API gives each magnet 45 s)
+- `MAGNET_METADATA_API_CONCURRENCY`: (optional) How many magnets are looked up at once. Default: `8`
+  The lookups run in the background: a search answers with the metadata already stored in Redis (kept for 7 days) and queues what is missing, so the first search for a title may come without some `size` and `files`, and the ones after it (once the response cache expires) have them. The result also goes to the torrent's Meilisearch document. A magnet the network has no answer for is asked again after 1 hour.
 - `INDEXER_<NAME>_URL`: (optional) Set a custom URL for the indexer. Where the "NAME" will be always uppercase indexer key with underscores. ex: `INDEXER_DODO_FILMES_URL=https://my-proxied-dodo-url.org`
 
 ## API for aggregating clients (e.g. guindex)
