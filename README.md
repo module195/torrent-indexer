@@ -88,7 +88,7 @@ You can configure the server using the following environment variables:
 ### Extra Configuration
 - `FALLBACK_TITLE_ENABLED`: (optional) Enable the fallback title post-processor that sets the title to "[UNSAFE] {original_title}" (Page title) if the title is empty. Default: `false`
     - This is useful for sites that do not have a title for some torrents, but can lead to misleading titles.
-- `MAGNET_METADATA_API_ENABLED`: (optional) Enable the magnet metadata API. (deploy instrucitons [here](https://github.com/felipemarinho97/magnet-metadata-api)) Default: `false`
+- `MAGNET_METADATA_API_ENABLED`: (optional) Enable the magnet metadata API. (deploy instructions [here](https://github.com/felipemarinho97/magnet-metadata-api); with this repo's `docker-compose.yml`, run `MAGNET_METADATA_API_ENABLED=true docker compose --profile metadata up -d`) Default: `false`
 - `MAGNET_METADATA_API_ADDRESS`: (optional) The address of your magnet metadata API. Default: `N/A`
 - `MAGNET_METADATA_API_TIMEOUT_SECONDS`: (optional) The timeout for the magnet metadata API requests in seconds. Default: `50` (the API gives each magnet 45 s)
 - `MAGNET_METADATA_API_CONCURRENCY`: (optional) How many magnets are looked up at once. Default: `8`

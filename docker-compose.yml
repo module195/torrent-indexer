@@ -47,9 +47,10 @@ services:
       # - BETOR_DUMP_URL=https://catalogo-data.betor.top/items.json
       # - BETOR_DUMP_INTERVAL=8h
 
-      ## Magnet Metadata API: tamanho e lista de arquivos que os sites não dão.
-      ## Para desligar: false aqui e remova o serviço magnet-metadata-api abaixo.
-      - MAGNET_METADATA_API_ENABLED=true
+      ## Magnet Metadata API (opcional, desligada): tamanho e lista de arquivos
+      ## que os sites não dão. Para ligar, suba também o serviço abaixo:
+      ## MAGNET_METADATA_API_ENABLED=true docker compose --profile metadata up -d
+      - MAGNET_METADATA_API_ENABLED=${MAGNET_METADATA_API_ENABLED:-false}
       - MAGNET_METADATA_API_ADDRESS=http://magnet-metadata-api:8080
 
   redis:
@@ -89,11 +90,13 @@ services:
       - indexer
 
   ##### MAGNET METADATA API #####
+  ## Opcional: só sobe com "--profile metadata".
   ## Lê o tamanho e os arquivos de cada magnet na rede BitTorrent (DHT e peers)
   ## e, como reserva, em itorrents.org. O IP do servidor fica visível nessa rede.
   ## CUIDADO: não suba este container num servidor cloud (AWS, GCP, Azure,
   ## Oracle): eles banem quem usa a rede P2P.
   magnet-metadata-api:
+    profiles: [metadata]
     # A imagem não tem versão recente numerada: "latest" fixada por digest.
     image: felipemarinho97/magnet-metadata-api:latest@sha256:dc30dc81f1cf63ff797384073247f402e2f143cc78e5b9f6c98bbbbe59c1bad9
     container_name: magnet-metadata-api
