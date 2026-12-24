@@ -13,6 +13,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -41,6 +42,9 @@ type FlareSolverr struct {
 	// check, no proxy). The re-fetch with the solver's cookies runs in this
 	// process, so it must not use http.DefaultTransport (security audit 18/11).
 	refetchTransport http.RoundTripper
+	// checkURL is the requester's destination check, applied to the address
+	// the solver's browser ended up on.
+	checkURL func(ctx context.Context, rawURL string) error
 }
 
 // dumbSession is a pool slot that is not a real FlareSolverr session.
@@ -408,8 +412,16 @@ func (f *FlareSolverr) get(ctx context.Context, _url string) (io.ReadCloser, boo
 		return nil, false, err
 	}
 
-	// Ensure the session is returned to the pool after the request is done
+	// Ensure the session is returned to the pool after the request is done.
+	// A dead one is replaced first, in the background: put back as it is, it
+	// would fail every request that draws it, and FlareSolverr still lists it,
+	// so the health check never notices.
+	dead := false
 	defer func() {
+		if dead {
+			go f.replaceSession(session)
+			return
+		}
 		f.sessionPool <- session
 	}()
 
@@ -446,8 +458,17 @@ func (f *FlareSolverr) get(ctx context.Context, _url string) (io.ReadCloser, boo
 	}
 
 	if response.Status != "ok" {
+		dead = session != dumbSession && isDeadSessionMessage(response.Message)
 		err := fmt.Errorf("failed to get response: %s, statusCode: %s", response.Message, resp.Status)
 		return nil, resp.StatusCode == http.StatusInternalServerError, err
+	}
+
+	// the browser follows redirects (HTTP, meta refresh, scripts) that the
+	// check on _url never saw: refuse a page read from an internal address
+	if final := response.Solution.Url; f.checkURL != nil && final != "" && final != _url {
+		if err := f.checkURL(ctx, final); err != nil {
+			return nil, false, fmt.Errorf("solver left %s: %w", _url, err)
+		}
 	}
 
 	// the site's own status, as the solver saw it: a 5xx/403/429 page is a
@@ -538,6 +559,50 @@ func (f *FlareSolverr) get(ctx context.Context, _url string) (io.ReadCloser, boo
 		f.clearances.remember(_url, response.Solution)
 	}
 	return io.NopCloser(bytes.NewReader([]byte(response.Solution.Response))), false, nil
+}
+
+// deadSessionMarkers are the errors (lowercase) of a browser that is gone:
+// no later request on the same session can work. A timeout or an unsolved
+// challenge is not one of them.
+var deadSessionMarkers = []string{
+	"tab crashed",
+	"invalid session id",
+	"no such window",
+	"target window already closed",
+	"web view not found",
+	"chrome not reachable",
+	"not connected to devtools",
+	"session deleted",
+}
+
+func isDeadSessionMessage(msg string) bool {
+	msg = strings.ToLower(msg)
+	return slices.ContainsFunc(deadSessionMarkers, func(m string) bool { return strings.Contains(msg, m) })
+}
+
+// replaceSession closes a dead session, so its browser frees the memory, and
+// puts a new one in its place in the pool.
+func (f *FlareSolverr) replaceSession(session string) {
+	logging.Warn().Str("session", session).Msg("FlareSolverr session is dead, recreating")
+	f.destroySession(session)
+	if f.CreateSession() == "" {
+		// keep pool capacity; the health check recreates it, now that the
+		// solver doesn't list it, and so does the next request that draws it
+		f.sessionPool <- session
+	}
+}
+
+func (f *FlareSolverr) destroySession(session string) {
+	body, err := json.Marshal(map[string]string{"cmd": "sessions.destroy", "session": session})
+	if err != nil {
+		return
+	}
+	resp, err := f.httpClient.Post(f.url+"/v1", "application/json", bytes.NewReader(body))
+	if err != nil {
+		logging.Warn().Err(err).Str("session", session).Msg("Failed to destroy FlareSolverr session")
+		return
+	}
+	_ = resp.Body.Close()
 }
 
 // SessionsAvailable returns how many sessions are idle in the pool.

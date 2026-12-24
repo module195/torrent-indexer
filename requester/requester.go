@@ -89,6 +89,7 @@ func NewRequester(fs *FlareSolverr, c *cache.Redis, timeout time.Duration) *Requ
 	}
 	if fs != nil {
 		fs.refetchTransport = r.httpClient.Transport
+		fs.checkURL = r.checkDestination
 	}
 	return r
 }

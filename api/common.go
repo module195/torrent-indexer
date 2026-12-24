@@ -272,8 +272,27 @@ func releaseSize(magnetLink, releaseTitle string) string {
 		return ""
 	}
 	unit := strings.ToUpper(matches[0][2][:1]) + "B"
-	return strings.Replace(matches[0][1], ",", ".", 1) + " " + unit
+	value := strings.Replace(matches[0][1], ",", ".", 1)
+	if m := reSpacedDecimalGB.FindStringSubmatch(releaseTitle); m != nil {
+		switch before, whole, fraction := strings.ToLower(m[1]), m[2], m[3]; {
+		case whole == "0" || reCountedWord.MatchString(before):
+			// "DUAL 2 0 14 GB", "Temporada 2 14 GB": the number isn't part of the size
+		case len(fraction) == 1 || (whole == "1" && reChannelsFront.MatchString(before)):
+			return "" // "DD5 1 8 GB" may be 8 GB or 1.8 GB
+		default:
+			value = whole + "." + fraction
+		}
+	}
+	return value + " " + unit
 }
+
+var (
+	// reSpacedDecimalGB finds a size whose decimal point became a space, as in
+	// release names published with spaces for dots: "MKV 1 82 GB" is 1.82 GB.
+	reSpacedDecimalGB = regexp.MustCompile(`(?i)^(|.*[^a-z0-9.,])(\d{1,2}) (\d{1,2}) ?gi?b(?:$|[^a-z0-9])`)
+	reCountedWord     = regexp.MustCompile(`(?:temporada|season|parte|part|volume|vol|epis[oó]dio|ep)[ .]$`)
+	reChannelsFront   = regexp.MustCompile(`[257] $`)
+)
 
 var reMagnetXL = regexp.MustCompile(`[?&]xl=(\d+)`)
 

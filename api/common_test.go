@@ -457,6 +457,13 @@ func Test_releaseSize(t *testing.T) {
 		{"two sizes is ambiguous", "magnet:?xt=urn:btih:abc", "Filme 1.6 GB / 11.4 GB", ""},
 		{"no size", "magnet:?xt=urn:btih:abc", "Oppenheimer.2023.2160p.REMUX", ""},
 		{"resolution is not a size", "magnet:?xt=urn:btih:abc", "Filme.1080p.x265", ""},
+		{"decimal point turned into a space", "magnet:?xt=urn:btih:abc", "WEB-DL 1080P LEGENDA FIXA MKV 1 82 GB The Fall of Usher 2021", "1.82 GB"},
+		{"spaced decimal after channels", "magnet:?xt=urn:btih:abc", "Filme DUAL 5 1 2 14 GB", "2.14 GB"},
+		{"channels before a whole size", "magnet:?xt=urn:btih:abc", "Filme DUAL 2 0 14 GB", "14 GB"},
+		{"channels or decimal is ambiguous", "magnet:?xt=urn:btih:abc", "Filme DD5 1 8 GB", ""},
+		{"season number before the size", "magnet:?xt=urn:btih:abc", "Lupin Temporada 2 14 GB", "14 GB"},
+		{"glued season before the size", "magnet:?xt=urn:btih:abc", "Lupin S02 14 GB", "14 GB"},
+		{"codec before the size", "magnet:?xt=urn:btih:abc", "Filme H 264 14 GB", "14 GB"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -11,7 +11,7 @@ Indexador em Go 1.26 que raspa sites brasileiros de torrent e expõe JSON. É a 
 - Build: `go build ./...` · Rodar: `go run main.go` (porta 7006, métricas em 8081)
 - Testes: `go test -race -shuffle=on ./...` (é o que o CI roda). Um teste só: `go test -race -run 'Test_activeIndexersMatchIndexerNames' ./api/`
 - Lint: `make lint` (golangci-lint `@latest`, config em `.golangci.yml`; o CI fixa a v2.13.2). O CI também falha se `go mod tidy` mudar algo: rode-o e commite o resultado
-- Stack completa: `MEILI_MASTER_KEY=... docker compose up -d --build` → http://localhost:8080 (indexer + Redis + FlareSolverr + Meilisearch v1.55)
+- Stack completa: `MEILI_MASTER_KEY=... docker compose up -d --build` → http://localhost:8080 (indexer + Redis + FlareSolverr + Meilisearch v1.60)
 
 ## Mapa do código
 

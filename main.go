@@ -168,7 +168,7 @@ func main() {
 
 	indexers := handler.NewIndexers(icfg, redis, metrics, req, searchIndex, magnetMetadataAPI)
 	if os.Getenv("MANUAL_API_TOKEN") == "" {
-		logging.Warn().Msg("MANUAL_API_TOKEN is not set: POST /indexers/manual is open to anyone who can reach this port")
+		logging.Info().Msg("MANUAL_API_TOKEN is not set: POST /indexers/manual is disabled")
 	}
 	search := handler.NewMeilisearchHandler(searchIndex)
 
