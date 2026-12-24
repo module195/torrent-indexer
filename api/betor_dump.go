@@ -13,6 +13,7 @@ import (
 	"github.com/module195/torrent-indexer/cache"
 	"github.com/module195/torrent-indexer/logging"
 	"github.com/module195/torrent-indexer/magnet"
+	"github.com/module195/torrent-indexer/monitoring"
 	"github.com/module195/torrent-indexer/schema"
 	meilisearch "github.com/module195/torrent-indexer/search"
 	"github.com/module195/torrent-indexer/utils"
@@ -152,6 +153,7 @@ type BetorDumpSync struct {
 	Search   *meilisearch.SearchIndexer
 	Redis    *cache.Redis
 	Client   *http.Client
+	Metrics  *monitoring.Metrics // optional
 	// RetryDelays overrides betorDumpRetryDelays (tests).
 	RetryDelays []time.Duration
 }
@@ -234,6 +236,9 @@ func (s *BetorDumpSync) runLocked(ctx context.Context) (ok bool) {
 		return false
 	}
 	logging.Info().Int("documents", n).Dur("took", time.Since(start)).Msg("Betor dump sync done")
+	if s.Metrics != nil {
+		s.Metrics.BetorDumpLastSuccess.SetToCurrentTime()
+	}
 	return true
 }
 

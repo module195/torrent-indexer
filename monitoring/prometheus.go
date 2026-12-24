@@ -12,6 +12,12 @@ type Metrics struct {
 	CacheMisses     *prometheus.CounterVec
 	// tracker scrapes by outcome: seeders, no_seeders, failed
 	PeerScrapes *prometheus.CounterVec
+	// runs where the site listed nothing, before any filter
+	IndexerEmpty *prometheus.CounterVec
+	// /indexers/multi calls by state (ok, error, skipped, timeout, background) and reason
+	MultiCalls *prometheus.CounterVec
+	// when the last betor dump sync finished well
+	BetorDumpLastSuccess prometheus.Gauge
 }
 
 func NewMetrics() *Metrics {
@@ -41,6 +47,18 @@ func NewMetrics() *Metrics {
 			Name: "peer_scrapes_total",
 			Help: "Tracker scrapes for seeders, by outcome",
 		}, []string{"result"}),
+		IndexerEmpty: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "indexer_empty_results_total",
+			Help: "Indexer runs where the site listed no torrent, before the filters",
+		}, []string{"indexer"}),
+		MultiCalls: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "multi_calls_total",
+			Help: "Calls of /indexers/multi, by indexer, state and reason",
+		}, []string{"indexer", "state", "reason"}),
+		BetorDumpLastSuccess: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "betor_dump_last_success_timestamp_seconds",
+			Help: "Unix time of the last successful betor dump sync (0: none since start)",
+		}),
 	}
 }
 
@@ -51,4 +69,7 @@ func (m *Metrics) Register() {
 	prometheus.MustRegister(m.CacheHits)
 	prometheus.MustRegister(m.CacheMisses)
 	prometheus.MustRegister(m.PeerScrapes)
+	prometheus.MustRegister(m.IndexerEmpty)
+	prometheus.MustRegister(m.MultiCalls)
+	prometheus.MustRegister(m.BetorDumpLastSuccess)
 }

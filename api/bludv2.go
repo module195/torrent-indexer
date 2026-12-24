@@ -105,7 +105,7 @@ func (i *Indexer) HandlerBludv2Indexer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	i.writeIndexerResults(w, r, indexedTorrents)
+	i.writeIndexerResults(w, r, bludv2.Label, indexedTorrents)
 }
 
 // bludv2ListingURL is the search page for q (the home without q). Search

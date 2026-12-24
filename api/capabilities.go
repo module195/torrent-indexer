@@ -15,6 +15,7 @@ import (
 	"github.com/module195/torrent-indexer/requester"
 	"github.com/module195/torrent-indexer/schema"
 	meilisearch "github.com/module195/torrent-indexer/search"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 // IndexerCapability is everything the service knows about one indexer: its
@@ -412,6 +413,31 @@ func (s *IndexerStats) Snapshot() []IndexerStatus {
 		out = append(out, is)
 	}
 	return out
+}
+
+var (
+	indexerHealthyDesc = prometheus.NewDesc("indexer_healthy",
+		"1 when /sources?v=2 offers the indexer as healthy, 0 while it is out", []string{"indexer"}, nil)
+	indexerFailuresDesc = prometheus.NewDesc("indexer_consecutive_failures",
+		"Failed runs in a row of the indexer", []string{"indexer"}, nil)
+)
+
+// Describe and Collect make IndexerStats a prometheus.Collector, so /metrics
+// shows the same health as /sources?v=2.
+func (s *IndexerStats) Describe(ch chan<- *prometheus.Desc) {
+	ch <- indexerHealthyDesc
+	ch <- indexerFailuresDesc
+}
+
+func (s *IndexerStats) Collect(ch chan<- prometheus.Metric) {
+	for _, st := range s.Snapshot() {
+		healthy := 0.0
+		if st.Healthy {
+			healthy = 1
+		}
+		ch <- prometheus.MustNewConstMetric(indexerHealthyDesc, prometheus.GaugeValue, healthy, st.Name)
+		ch <- prometheus.MustNewConstMetric(indexerFailuresDesc, prometheus.GaugeValue, float64(st.ConsecutiveFailures), st.Name)
+	}
 }
 
 // Features advertises optional server capabilities in /sources?v=2.
