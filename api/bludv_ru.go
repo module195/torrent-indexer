@@ -110,15 +110,23 @@ func (i *Indexer) HandlerBludvRuIndexer(w http.ResponseWriter, r *http.Request) 
 		i.writeIndexerError(w, bludvRu.Label, err)
 		return
 	}
-	if imdbID != "" {
-		for k := range indexedTorrents {
-			if indexedTorrents[k].IMDB == "" {
-				indexedTorrents[k].IMDB = "https://www.imdb.com/title/" + imdbID + "/"
-			}
-		}
-	}
+	fillSearchedIMDB(indexedTorrents, imdbID)
 
 	i.writeIndexerResults(w, r, indexedTorrents)
+}
+
+// fillSearchedIMDB gives the IMDb link of an IMDb search to the results that
+// came without one: the site found their post by that ID. An empty id is a
+// text search and changes nothing.
+func fillSearchedIMDB(torrents []schema.IndexedTorrent, imdbID string) {
+	if imdbID == "" {
+		return
+	}
+	for k := range torrents {
+		if torrents[k].IMDB == "" {
+			torrents[k].IMDB = "https://www.imdb.com/title/" + imdbID + "/"
+		}
+	}
 }
 
 func extractBludvRuLinks(doc *goquery.Document) []string {

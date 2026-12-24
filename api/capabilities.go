@@ -18,9 +18,11 @@ import (
 )
 
 // IndexerCapability is everything the service knows about one indexer: its
-// route, which queries it can answer, its tier and its cache. Only betor and
-// bludv_ru accept IMDb IDs; bludv_ru finds one because its posts link the IMDb
-// page and the WordPress search reads the post body.
+// route, which queries it can answer, its tier and its cache. Only betor,
+// bludv_ru and torrent-dos-filmes accept IMDb IDs; the last two find one
+// because their posts link the IMDb page and the WordPress search reads the
+// post body. baixarapido ignores an ID and lists the latest posts, and
+// comando_torrents couldn't be checked behind Cloudflare (24/12/2026).
 type IndexerCapability struct {
 	Name string
 	// Label is the name shown to people (guindex passes it to AIOStreams).
@@ -75,7 +77,7 @@ var ActiveIndexers = []IndexerCapability{
 		meta: &betor, handle: (*Indexer).HandlerBetorIndexer},
 	{Name: "torrentfilmeshds", Label: "Torrent Filmes HDs", SupportsText: true, Tier: TierSecondary,
 		meta: &torrentFilmesHDs, handle: (*Indexer).HandlerTorrentFilmesHDsIndexer, cached: (*Indexer).TorrentFilmesHDsCached},
-	{Name: "torrent-dos-filmes", Label: "Torrent dos Filmes", SupportsText: true, Tier: TierReserve, ReserveFor: "bludv_ru",
+	{Name: "torrent-dos-filmes", Label: "Torrent dos Filmes", SupportsText: true, SupportsIMDb: true, Tier: TierReserve, ReserveFor: "bludv_ru",
 		meta: &torrent_dos_filmes, handle: (*Indexer).HandlerTorrentDosFilmesIndexer},
 	{Name: "comando_torrents", Label: "Comando", SupportsText: true, Tier: TierReserve, ReserveFor: "bludv_ru",
 		meta: &comando, handle: (*Indexer).HandlerComandoIndexer},

@@ -33,6 +33,8 @@ var challengeTitles = map[string]bool{
 	"just a moment...":                 true,
 	"just a moment\u2026":              true,
 	"just a moment":                    true,
+	"um momento...":                    true,
+	"um momento\u2026":                 true,
 	"attention required! | cloudflare": true,
 	"ddos-guard":                       true,
 }

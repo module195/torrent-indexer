@@ -36,6 +36,11 @@ func (i *Indexer) HandlerTorrentDosFilmesIndexer(w http.ResponseWriter, r *http.
 	// supported query params: q, season, episode, page, filter_results
 	q := r.URL.Query().Get("q")
 	page := pageParam(r)
+	// the site finds a post by its IMDb ID, like bludv_ru (same backend)
+	imdbID, isIMDb := IMDbIDFromQuery(q)
+	if isIMDb {
+		q = imdbID
+	}
 
 	q = url.QueryEscape(q)
 	url := metadata.URL
@@ -74,6 +79,7 @@ func (i *Indexer) HandlerTorrentDosFilmesIndexer(w http.ResponseWriter, r *http.
 	indexedTorrents := utils.ParallelFlatMap(links, func(link string) ([]schema.IndexedTorrent, error) {
 		return getTorrentsTorrentDosFilmes(ctx, i, link, url)
 	})
+	fillSearchedIMDB(indexedTorrents, imdbID)
 	if err := checkListing(ctx, metadata, page, doc, len(links), len(indexedTorrents)); err != nil {
 		i.writeIndexerError(w, metadata.Label, err)
 		return
