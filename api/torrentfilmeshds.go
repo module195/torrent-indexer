@@ -228,12 +228,22 @@ func (i *Indexer) fetchTorrentFilmesHDs(ctx context.Context, q, page string) (Re
 		return Response{Results: []schema.IndexedTorrent{}, Count: 0}, nil
 	}
 
+	var pageErrs []error // only touched by the error handler, which runs in this goroutine
 	sem := make(chan struct{}, tfhdsPageConcurrency)
 	indexedTorrents := utils.ParallelFlatMap(links, func(link string) ([]schema.IndexedTorrent, error) {
 		sem <- struct{}{}
 		defer func() { <-sem }()
 		return getTorrentsTorrentFilmesHDs(ctx, i, link)
+	}, func(err error) {
+		logging.Error().Err(err).Str("q", q).Msg("Failed to open torrentfilmeshds post")
+		pageErrs = append(pageErrs, err)
 	})
+	// PostsWithoutMagnet spares posts that opened and had no magnet; posts that
+	// didn't open (the site answers 429 to bursts) are a failure, not an empty
+	// result to keep in the cache.
+	if len(indexedTorrents) == 0 && len(pageErrs) > 0 {
+		return Response{}, fmt.Errorf("no torrents, %d of %d posts failed to open: %w", len(pageErrs), len(links), pageErrs[0])
+	}
 
 	// Post-processors são aplicados no handler (onde o *http.Request existe)
 	return Response{

@@ -91,6 +91,51 @@ func TestTorrentFilmesHDsErrorIsJSON(t *testing.T) {
 	}
 }
 
+// A search whose posts the site refuses (429) is a failure; posts that open
+// without a magnet are not. No post here has a magnet or a title, because the
+// handler would then look up trackers and IMDb on the internet.
+func TestTorrentFilmesHDsBlockedPosts(t *testing.T) {
+	saved := GlobalPostProcessors // AddPublicTrackers goes to the internet too
+	GlobalPostProcessors = nil
+	t.Cleanup(func() { GlobalPostProcessors = saved })
+	const blocked, dead = "", "<p>em breve</p>"
+	for name, c := range map[string]struct {
+		posts  map[string]string // path → body
+		failed bool
+	}{
+		"all blocked":           {map[string]string{"/a/": blocked, "/b/": blocked}, true},
+		"one blocked, one dead": {map[string]string{"/a/": blocked, "/b/": dead}, true},
+		"all dead":              {map[string]string{"/a/": dead, "/b/": dead}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, isPost := c.posts[r.URL.Path]
+				if !isPost {
+					for path := range c.posts {
+						body += `<a class="film-card-link" href="http://` + r.Host + path + `">x</a>`
+					}
+				} else if body == blocked {
+					w.WriteHeader(http.StatusTooManyRequests)
+				}
+				_, _ = w.Write([]byte("<html><body>" + body + "</body></html>"))
+			}))
+			defer site.Close()
+			i := newTfhdsTestIndexer(t, site)
+
+			w := httptest.NewRecorder()
+			q := time.Now().Format("150405.000000")
+			i.HandlerTorrentFilmesHDsIndexer(w, httptest.NewRequest(http.MethodGet, "/indexers/torrentfilmeshds?nocache=1&q=bloqueio"+q, nil))
+			wantStatus := http.StatusOK
+			if c.failed {
+				wantStatus = http.StatusInternalServerError
+			}
+			if w.Code != wantStatus || strings.Contains(w.Body.String(), "status 429") != c.failed {
+				t.Errorf("status %d, want %d; body %s", w.Code, wantStatus, w.Body)
+			}
+		})
+	}
+}
+
 // With Redis: the raw result cache answers a repeat with HIT, and nocache=1
 // skips it. Skipped where no Redis runs (CI).
 func TestTorrentFilmesHDsNoCache(t *testing.T) {
