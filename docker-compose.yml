@@ -47,10 +47,10 @@ services:
       # - BETOR_DUMP_URL=https://catalogo-data.betor.top/items.json
       # - BETOR_DUMP_INTERVAL=8h
 
-      ## Magnet Metadata API (opcional)
-      # - MAGNET_METADATA_API_ENABLED=false
-      # - MAGNET_METADATA_API_ADDRESS=http://magnet-metadata-api:8080
-      # - MAGNET_METADATA_API_TIMEOUT_SECONDS=10
+      ## Magnet Metadata API: tamanho e lista de arquivos que os sites não dão.
+      ## Para desligar: false aqui e remova o serviço magnet-metadata-api abaixo.
+      - MAGNET_METADATA_API_ENABLED=true
+      - MAGNET_METADATA_API_ADDRESS=http://magnet-metadata-api:8080
 
   redis:
     image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
@@ -89,32 +89,37 @@ services:
       - indexer
 
   ##### MAGNET METADATA API #####
-  ## Opcional: busca metadados na rede P2P.
-  ## CUIDADO: nunca suba este container num servidor cloud (AWS, GCP, Azure, Oracle), ou será banido!
-  #
-  # magnet-metadata-api:
-  #   image: felipemarinho97/magnet-metadata-api:latest
-  #   container_name: magnet-metadata-api
-  #   restart: unless-stopped
-  #   ports:
-  #     - "8999:8080"
-  #     - "42069:42069"
-  #   networks:
-  #     - indexer
-  #   environment:
-  #     - PORT=8080
-  #     - REDIS_URL=redis://redis:6379
-  #     - CACHE_DIR=/home/torrent/cache
-  #     - ENABLE_DOWNLOADS=false
-  #     - DOWNLOAD_BASE_URL=http://localhost:8999
-  #     - CLIENT_PORT=42069
-  #     - SEEDING_ENABLED=false
-  #     - FALLBACK_INITIAL_CHUNK_SIZE_KB=24
-  #   volumes:
-  #     - ./magnet-metadata-cache:/home/torrent/cache
+  ## Lê o tamanho e os arquivos de cada magnet na rede BitTorrent (DHT e peers)
+  ## e, como reserva, em itorrents.org. O IP do servidor fica visível nessa rede.
+  ## CUIDADO: não suba este container num servidor cloud (AWS, GCP, Azure,
+  ## Oracle): eles banem quem usa a rede P2P.
+  magnet-metadata-api:
+    # A imagem não tem versão recente numerada: "latest" fixada por digest.
+    image: felipemarinho97/magnet-metadata-api:latest@sha256:dc30dc81f1cf63ff797384073247f402e2f143cc78e5b9f6c98bbbbe59c1bad9
+    container_name: magnet-metadata-api
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - redis
+    # Sem "ports": a API não tem senha e só o indexer fala com ela.
+    networks:
+      - indexer
+    environment:
+      - PORT=8080
+      - REDIS_URL=redis://redis:6379
+      - CACHE_DIR=/home/torrent/cache
+      - CLIENT_PORT=42069
+      # não semeia nem oferece downloads
+      - SEEDING_ENABLED=false
+      - ENABLE_DOWNLOADS=false
+      - FALLBACK_INITIAL_CHUNK_SIZE_KB=24
+    volumes:
+      - magnet-metadata-cache:/home/torrent/cache
 
 volumes:
   meili-data:
+  magnet-metadata-cache:
 
 networks:
   indexer:

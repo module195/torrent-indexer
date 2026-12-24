@@ -75,7 +75,7 @@ func NewIndexers(
 	si *meilisearch.SearchIndexer,
 	mc *magnet.MetadataClient,
 ) *Indexer {
-	return &Indexer{
+	i := &Indexer{
 		config:            config,
 		redis:             redis,
 		metrics:           metrics,
@@ -84,6 +84,10 @@ func NewIndexers(
 		magnetMetadataAPI: mc,
 		postProcessors:    GlobalPostProcessors,
 	}
+	if mc.IsEnabled() && si != nil && si.BaseURL != "" {
+		mc.OnFetched = i.indexMetadata
+	}
+	return i
 }
 
 func HandlerIndex(w http.ResponseWriter, r *http.Request) {

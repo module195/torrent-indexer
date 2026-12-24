@@ -52,6 +52,21 @@ func (r *Redis) SetWithExpiration(ctx context.Context, key string, value []byte,
 	return r.client.Set(ctx, key, value, expiration).Err()
 }
 
+// MGet returns the values of keys, in order, nil for the ones not set.
+func (r *Redis) MGet(ctx context.Context, keys ...string) ([][]byte, error) {
+	values, err := r.client.MGet(ctx, keys...).Result()
+	if err != nil {
+		return nil, err
+	}
+	out := make([][]byte, len(values))
+	for i, v := range values {
+		if s, ok := v.(string); ok {
+			out[i] = []byte(s)
+		}
+	}
+	return out, nil
+}
+
 // Exists reports whether key is set, without reading its value.
 func (r *Redis) Exists(ctx context.Context, key string) (bool, error) {
 	n, err := r.client.Exists(ctx, key).Result()

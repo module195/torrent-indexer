@@ -189,11 +189,6 @@ func getTorrents(ctx context.Context, i *Indexer, link, referer string) ([]schem
 		if len(size) == len(magnetLinks) {
 			mySize = size[it]
 		}
-		if mySize == "" {
-			go func() {
-				_, _ = i.magnetMetadataAPI.FetchMetadata(ctx, magnetLink)
-			}()
-		}
 
 		ixt := schema.IndexedTorrent{
 			Title:         releaseTitle,
