@@ -94,7 +94,6 @@ var (
 
 // Páginas de título: dados da página + um release por magnet, na ordem do parser.
 func Test_goldenTitlePages(t *testing.T) {
-	offlineIMDBLookup(t)
 	type out struct {
 		Page     any `json:"page"`
 		Releases any `json:"releases"`
@@ -130,7 +129,7 @@ func Test_goldenTitlePages(t *testing.T) {
 	}
 	for _, f := range baixarApidoFixtures {
 		t.Run("baixarapido/"+f, func(t *testing.T) {
-			torrents, err := parseBaixarApidoPage(loadFixtureDoc(t, "baixarapido", f), baixarApidoFixtureLink(f))
+			torrents, err := parseBaixarApidoPage(context.Background(), loadFixtureDoc(t, "baixarapido", f), baixarApidoFixtureLink(f), noIMDBLookup)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -139,16 +138,9 @@ func Test_goldenTitlePages(t *testing.T) {
 	}
 }
 
-// offlineIMDBLookup troca a busca de IMDb por título (OMDb/TVmaze, que o
-// parser do baixarapido chama quando a página não traz o id) por uma que não
-// acha nada. Sem isso o golden dependia da rede: offline o IMDb vinha vazio, no
-// CI vinha preenchido.
-func offlineIMDBLookup(t testing.TB) {
-	t.Helper()
-	orig := baixarApidoIMDBLookup
-	baixarApidoIMDBLookup = func(string, string) string { return "" }
-	t.Cleanup(func() { baixarApidoIMDBLookup = orig })
-}
+// noIMDBLookup é uma busca de IMDb por título que não acha nada: o golden não
+// pode depender da rede.
+func noIMDBLookup(context.Context, string, string, bool) string { return "" }
 
 func baixarApidoFixtureLink(f string) string {
 	return "https://baixarapido.com/baixar/" + strings.TrimSuffix(f, ".html") + "/"
@@ -181,7 +173,6 @@ func tfhdsFixtureReleases(t testing.TB, file string) []tfhdsGolden {
 // seeders: o scrape UDP não roda em teste), a partir de todas as páginas
 // gravadas. A ordem é a do arquivo, não a de chegada das goroutines.
 func fixtureTorrents(t testing.TB) []schema.IndexedTorrent {
-	offlineIMDBLookup(t)
 	var all []schema.IndexedTorrent
 	for _, f := range bludvRuFixtures {
 		link := "https://bludv.ru/" + strings.TrimSuffix(f, ".html") + "/"
@@ -215,7 +206,7 @@ func fixtureTorrents(t testing.TB) []schema.IndexedTorrent {
 		}
 	}
 	for _, f := range baixarApidoFixtures {
-		ts, err := parseBaixarApidoPage(loadFixtureDoc(t, "baixarapido", f), baixarApidoFixtureLink(f))
+		ts, err := parseBaixarApidoPage(context.Background(), loadFixtureDoc(t, "baixarapido", f), baixarApidoFixtureLink(f), noIMDBLookup)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -94,7 +95,7 @@ func Test_isSubtitleOnlyMagnet(t *testing.T) {
 
 func Test_parseBaixarApidoPage_oppenheimer(t *testing.T) {
 	doc := loadBaixarApidoFixture(t, "opp.html")
-	torrents, err := parseBaixarApidoPage(doc, "https://baixarapido.com/baixar/oppenheimer/")
+	torrents, err := parseBaixarApidoPage(context.Background(), doc, "https://baixarapido.com/baixar/oppenheimer/", noIMDBLookup)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +140,7 @@ func Test_dedupBaixarApidoTorrents_acrossPages(t *testing.T) {
 		{"opp4k.html", "https://baixarapido.com/baixar/oppenheimer-4k/"},
 		{"opp.html", "https://baixarapido.com/baixar/oppenheimer/"},
 	} {
-		torrents, err := parseBaixarApidoPage(loadBaixarApidoFixture(t, p.file), p.link)
+		torrents, err := parseBaixarApidoPage(context.Background(), loadBaixarApidoFixture(t, p.file), p.link, noIMDBLookup)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -217,7 +218,7 @@ func Test_releaseHasQuality(t *testing.T) {
 
 func Test_parseBaixarApidoPage_originalTitle(t *testing.T) {
 	doc := loadBaixarApidoFixture(t, "longe-de-casa-4k.html")
-	torrents, err := parseBaixarApidoPage(doc, "https://baixarapido.com/baixar/homem-aranha-longe-de-casa-4k/")
+	torrents, err := parseBaixarApidoPage(context.Background(), doc, "https://baixarapido.com/baixar/homem-aranha-longe-de-casa-4k/", noIMDBLookup)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +231,7 @@ func Test_parseBaixarApidoPage_originalTitle(t *testing.T) {
 		}
 	}
 	// a página do Oppenheimer tem o mesmo nome nas duas línguas: nada muda
-	opp, _ := parseBaixarApidoPage(loadBaixarApidoFixture(t, "opp.html"), "x")
+	opp, _ := parseBaixarApidoPage(context.Background(), loadBaixarApidoFixture(t, "opp.html"), "x", noIMDBLookup)
 	if strings.Contains(opp[0].OriginalTitle, " / ") {
 		t.Errorf("original title = %q", opp[0].OriginalTitle)
 	}
@@ -259,24 +260,26 @@ func Test_rankBaixarApidoEntries(t *testing.T) {
 }
 
 func Test_parseBaixarApidoPage_seriesIMDB(t *testing.T) {
-	var calls [][2]string
-	orig := baixarApidoIMDBLookup
-	baixarApidoIMDBLookup = func(title, year string) string {
-		calls = append(calls, [2]string{title, year})
+	type call struct {
+		title, year string
+		series      bool
+	}
+	var calls []call
+	lookup := func(_ context.Context, title, year string, series bool) string {
+		calls = append(calls, call{title, year, series})
 		return "https://www.imdb.com/title/tt18332852/"
 	}
-	t.Cleanup(func() { baixarApidoIMDBLookup = orig })
 
-	// a 2ª temporada não tem sameAs: busca pelo nome da série, sem ano
-	s2, err := parseBaixarApidoPage(loadBaixarApidoFixture(t, "outlander-bomb-s2.html"), "https://baixarapido.com/baixar/outlander-blood-of-my-blood-2a-temporada/")
+	// a 2ª temporada não tem sameAs: busca pelo nome da série
+	s2, err := parseBaixarApidoPage(context.Background(), loadBaixarApidoFixture(t, "outlander-bomb-s2.html"), "https://baixarapido.com/baixar/outlander-blood-of-my-blood-2a-temporada/", lookup)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(s2) != 6 {
 		t.Fatalf("got %d releases, want 6", len(s2))
 	}
-	if len(calls) != 1 || calls[0] != [2]string{"Outlander: Blood of My Blood", ""} {
-		t.Errorf("lookup calls = %q", calls)
+	if len(calls) != 1 || calls[0] != (call{"Outlander: Blood of My Blood", "2026", true}) {
+		t.Errorf("lookup calls = %+v", calls)
 	}
 	for _, it := range s2 {
 		if it.IMDB != "https://www.imdb.com/title/tt18332852/" {
@@ -286,12 +289,12 @@ func Test_parseBaixarApidoPage_seriesIMDB(t *testing.T) {
 
 	// a 1ª temporada tem sameAs: não busca fora
 	calls = nil
-	s1, err := parseBaixarApidoPage(loadBaixarApidoFixture(t, "outlander-bomb-s1.html"), "https://baixarapido.com/baixar/outlander-blood-of-my-blood-1a-temporada/")
+	s1, err := parseBaixarApidoPage(context.Background(), loadBaixarApidoFixture(t, "outlander-bomb-s1.html"), "https://baixarapido.com/baixar/outlander-blood-of-my-blood-1a-temporada/", lookup)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(calls) != 0 || len(s1) != 2 || s1[0].IMDB != "https://www.imdb.com/title/tt18332852/" {
-		t.Errorf("calls = %q, releases = %+v", calls, s1)
+		t.Errorf("calls = %+v, releases = %+v", calls, s1)
 	}
 	// "EPISODIOS-01-E-02.MKV." do dn sai do nome
 	if !strings.HasPrefix(s1[0].Title, "Outlander Blood of My Blood S01E01") {

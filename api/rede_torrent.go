@@ -155,14 +155,14 @@ func getTorrentsRedeTorrent(ctx context.Context, i *Indexer, link, referer strin
 	if page.Title == "" {
 		return nil, fmt.Errorf("could not extract title from %s", link)
 	}
-	// sem magnet não vale a consulta ao OMDb
+	// sem magnet não vale a busca por título
 	if len(releases) == 0 {
 		return nil, nil
 	}
 
 	imdbLink := page.IMDB
 	if imdbLink == "" {
-		imdbLink = fetchIMDBByTitle(redeTorrentIMDBSearch(page))
+		imdbLink = i.imdbByTitle(ctx, redeTorrentIMDBSearch(page), page.Year, page.Series)
 	}
 	if imdbLink != "" && !strings.HasPrefix(imdbLink, "http") {
 		imdbLink = "https://www.imdb.com/title/" + imdbLink + "/"
@@ -211,7 +211,7 @@ type redeTorrentRelease struct {
 var (
 	reRedeTitleTail   = regexp.MustCompile(`(?i)\s*(torrent|download|dublado|legendado|dual|audio).*$`)
 	reRedeYearParens  = regexp.MustCompile(`\s*\(\d{4}\)\s*`)
-	reRedeSeasonTitle = regexp.MustCompile(`(?i)[\s:–-]*\b(?:\d{1,2}\s*[ªaº]?\s*temporada|season\s*\d{1,2}|s\d{1,2})\b.*$`)
+	reSeasonTitleTail = regexp.MustCompile(`(?i)[\s:–-]*\b(?:\d{1,2}\s*[ªaº]?\s*temporada|season\s*\d{1,2}|s\d{1,2})\b.*$`)
 )
 
 // parseRedeTorrentPage lê uma página de título. Os dados do título estão no
@@ -326,7 +326,7 @@ func parseRedeTorrentPage(doc *goquery.Document) (redeTorrentPage, []redeTorrent
 		// página sem a temporada mais o episódio; o rótulo completa a qualidade
 		if isGluedRelease(releaseTitle) {
 			if ep := reGluedMarker.FindString(releaseTitle); ep != "" && pageTitle != "" {
-				name := cleanRedeTorrentTitle(strings.TrimSpace(reRedeSeasonTitle.ReplaceAllString(page.Title, "")))
+				name := cleanRedeTorrentTitle(strings.TrimSpace(reSeasonTitleTail.ReplaceAllString(page.Title, "")))
 				releaseTitle = name + " " + ep
 			}
 		}
@@ -359,19 +359,18 @@ func parseRedeTorrentPage(doc *goquery.Document) (redeTorrentPage, []redeTorrent
 	return page, releases
 }
 
-// redeTorrentIMDBSearch escolhe título e ano para achar o IMDb quando a página
-// não traz: o título original sem a temporada ("Lupin S04" -> "Lupin",
-// "Wheres Wanda? Season 2" -> "Wheres Wanda?"). Em série o ano é o da
-// temporada, não o da estreia, então vai sem ano.
-func redeTorrentIMDBSearch(page redeTorrentPage) (title, year string) {
-	title = page.OriginalTitle
+// redeTorrentIMDBSearch escolhe o título para achar o IMDb quando a página não
+// traz: o título original, em série sem a temporada ("Lupin S04" -> "Lupin",
+// "Wheres Wanda? Season 2" -> "Wheres Wanda?").
+func redeTorrentIMDBSearch(page redeTorrentPage) string {
+	title := page.OriginalTitle
 	if title == "" {
 		title = page.Title
 	}
 	if page.Series {
-		return strings.TrimSpace(reRedeSeasonTitle.ReplaceAllString(title, "")), ""
+		return strings.TrimSpace(reSeasonTitleTail.ReplaceAllString(title, ""))
 	}
-	return title, page.Year
+	return title
 }
 
 // buildRedeTorrentFallbackQueries gera buscas alternativas quando a original falha.

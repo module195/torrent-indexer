@@ -3,6 +3,8 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -10,37 +12,64 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/module195/torrent-indexer/cache"
+	"github.com/module195/torrent-indexer/logging"
 )
 
 // URLs das APIs de título; variáveis para os testes.
 var (
+	tmdbAPIURL   = "https://api.themoviedb.org/3"
 	omdbAPIURL   = "https://www.omdbapi.com/"
 	tvmazeAPIURL = "https://api.tvmaze.com/singlesearch/shows"
 )
 
-// imdbAPIMaxBody caps an OMDb/TVmaze answer (one small JSON object).
-const imdbAPIMaxBody = 1 << 20
+const (
+	// imdbAPIMaxBody caps an API answer (one small JSON object or one page of
+	// TMDB search results).
+	imdbAPIMaxBody = 1 << 20
+	// imdbLookupTimeout é o teto da busca de uma página, somando todas as APIs.
+	imdbLookupTimeout = 2 * time.Second
+	// tmdbMaxCandidates limita os resultados do TMDB com o mesmo título que são
+	// abertos (uma chamada cada).
+	tmdbMaxCandidates = 3
+
+	imdbLookupTTL     = 7 * 24 * time.Hour
+	imdbLookupMissTTL = 24 * time.Hour
+	// imdbLookupMiss é o valor guardado para "não achei".
+	imdbLookupMiss = "-"
+)
 
 var imdbAPIClient = &http.Client{Timeout: 5 * time.Second}
 
-// imdbAPIGet decodes the JSON at u into out; false on any failure, since a
-// missing ID is the answer either way.
-func imdbAPIGet(ctx context.Context, u string, out any) bool {
+// imdbAPIStatusError é uma resposta com status diferente de 200.
+type imdbAPIStatusError int
+
+func (e imdbAPIStatusError) Error() string { return "status " + strconv.Itoa(int(e)) }
+
+// imdbAPIGet decodifica em out o JSON de u. bearer vazio não vai no pedido.
+func imdbAPIGet(ctx context.Context, u, bearer string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return false
+		return errors.New("invalid request URL")
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
 	resp, err := imdbAPIClient.Do(req)
 	if err != nil {
-		return false
+		// url.Error traz a URL inteira, com a chave da API
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return err
 	}
 	defer resp.Body.Close()
-	return resp.StatusCode == http.StatusOK &&
-		json.NewDecoder(io.LimitReader(resp.Body, imdbAPIMaxBody)).Decode(out) == nil
-}
-
-func imdbTitleURL(id string) string {
-	return "https://www.imdb.com/title/" + id + "/"
+	if resp.StatusCode != http.StatusOK {
+		return imdbAPIStatusError(resp.StatusCode)
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, imdbAPIMaxBody)).Decode(out)
 }
 
 var (
@@ -49,87 +78,245 @@ var (
 	reIMDBLookupSpace = regexp.MustCompile(`\s+`)
 )
 
-// fetchIMDBByTitle acha o IMDb de um título de página: OMDb com e sem o ano,
-// depois TVmaze. Aceita a resposta cujo título contém os 10 primeiros
-// caracteres do pedido (rede_torrent, starck-filmes, baixarapido).
-func fetchIMDBByTitle(title, year string) string {
-	cleanTitle := reIMDBLookupTags.ReplaceAllString(title, "")
-	cleanTitle = reIMDBLookupYear.ReplaceAllString(cleanTitle, " ")
-	cleanTitle = reIMDBLookupSpace.ReplaceAllString(strings.TrimSpace(cleanTitle), " ")
-	cleanTitle = strings.Trim(cleanTitle, " -:")
-	if len(cleanTitle) < 2 {
-		return ""
-	}
-	prefix := strings.ToLower(cleanTitle[:min(len(cleanTitle), 10)])
-	matches := func(name string) bool { return strings.Contains(strings.ToLower(name), prefix) }
-	ctx := context.Background()
-
-	var queries []url.Values
-	if year != "" {
-		queries = append(queries, url.Values{"t": {cleanTitle}, "y": {year}, "apikey": {"trilogy"}})
-	}
-	queries = append(queries, url.Values{"t": {cleanTitle}, "apikey": {"trilogy"}})
-	for _, q := range queries {
-		var omdb struct {
-			IMDBID string `json:"imdbID"`
-			Title  string `json:"Title"`
-		}
-		if imdbAPIGet(ctx, omdbAPIURL+"?"+q.Encode(), &omdb) && omdb.IMDBID != "" && matches(omdb.Title) {
-			return imdbTitleURL(omdb.IMDBID)
-		}
-	}
-
-	var tv struct {
-		Name      string `json:"name"`
-		Externals struct {
-			IMDB string `json:"imdb"`
-		} `json:"externals"`
-	}
-	if imdbAPIGet(ctx, tvmazeAPIURL+"?q="+url.QueryEscape(cleanTitle), &tv) && tv.Externals.IMDB != "" && matches(tv.Name) {
-		return imdbTitleURL(tv.Externals.IMDB)
-	}
-	return ""
+// cleanIMDBTitle tira do título as tags de release e os anos. Estraga títulos
+// como "Blade Runner 2049" e "1917", por isso só vale como segunda tentativa.
+func cleanIMDBTitle(title string) string {
+	title = reIMDBLookupTags.ReplaceAllString(title, "")
+	title = reIMDBLookupYear.ReplaceAllString(title, " ")
+	title = reIMDBLookupSpace.ReplaceAllString(strings.TrimSpace(title), " ")
+	return strings.Trim(title, " -:")
 }
 
-// lookupIMDBByTitleAndYear consulta o OMDb (e o TVmaze, para séries) e só aceita
-// um resultado com o mesmo título e um ano compatível.
-func lookupIMDBByTitleAndYear(ctx context.Context, name, year string, series bool) string {
-	y, err := strconv.Atoi(year)
-	if err != nil {
+// imdbTitleLookup acha o link do IMDb de um título, ou "" (ver Indexer.imdbByTitle).
+type imdbTitleLookup func(ctx context.Context, title, year string, series bool) string
+
+// imdbByTitle acha o IMDb de uma página que não traz o link. O título vem sem o
+// sufixo de temporada. year é o ano da página: num filme é obrigatório; numa
+// série é o da temporada, então só confere se ela estava no ar.
+//
+// Só aceita título igual e ano compatível: na dúvida devolve "", porque um ID
+// errado faz o guindex descartar o torrent, e vazio não.
+func (i *Indexer) imdbByTitle(ctx context.Context, title, year string, series bool) string {
+	title = strings.Join(strings.Fields(title), " ")
+	year = reYearWord.FindString(year)
+	if normalizeWords(title) == "" || (!series && year == "") {
 		return ""
 	}
-	q := url.Values{"t": {name}, "apikey": {"trilogy"}}
-	if series {
-		q.Set("type", "series")
-	} else {
-		q.Set("type", "movie")
-		q.Set("y", year)
+
+	// tmdb na chave: ligar o TMDB não herda os "não achei" de antes
+	key := cache.Key(cache.KindMeta, fmt.Sprintf("imdb:title:tmdb=%t:series=%t:%s:%s",
+		i.config.tmdbEnabled(), series, year, strings.ToLower(title)), "")
+	if i.store != nil {
+		if v, err := i.store.Get(ctx, key); err == nil && len(v) > 0 {
+			if string(v) == imdbLookupMiss {
+				return ""
+			}
+			return string(v)
+		}
 	}
-	var omdb struct {
+
+	link, complete := i.lookupIMDBByTitle(ctx, title, year, series)
+	if i.store == nil || (link == "" && !complete) {
+		return link
+	}
+	value, ttl := link, imdbLookupTTL
+	if link == "" {
+		value, ttl = imdbLookupMiss, imdbLookupMissTTL
+	}
+	if err := i.store.SetWithExpiration(ctx, key, []byte(value), ttl); err != nil {
+		logging.Debug().Err(err).Str("title", title).Msg("Failed to cache IMDb lookup")
+	}
+	return link
+}
+
+// lookupIMDBByTitle consulta as APIs dentro de imdbLookupTimeout: primeiro com o
+// título como veio, depois com o título limpo. complete diz que todas as APIs
+// consultadas responderam; sem isso, link vazio não quer dizer "não existe".
+func (i *Indexer) lookupIMDBByTitle(ctx context.Context, title, year string, series bool) (link string, complete bool) {
+	ctx, cancel := context.WithTimeout(ctx, imdbLookupTimeout)
+	defer cancel()
+
+	type api struct {
+		name   string
+		lookup func(context.Context, imdbLookupQuery) (string, error)
+	}
+	var apis []api
+	if i.config.tmdbEnabled() {
+		apis = append(apis, api{"tmdb", i.config.lookupTMDB})
+	}
+	apis = append(apis, api{"omdb", lookupOMDb})
+	if series {
+		apis = append(apis, api{"tvmaze", lookupTVmaze})
+	}
+
+	titles := []string{title}
+	if clean := cleanIMDBTitle(title); clean != title && normalizeWords(clean) != "" {
+		titles = append(titles, clean)
+	}
+	complete = true
+	for _, t := range titles {
+		for _, a := range apis {
+			id, err := a.lookup(ctx, imdbLookupQuery{title: t, year: year, series: series})
+			if err != nil {
+				logging.Warn().Err(err).Str("api", a.name).Str("title", t).Msg("IMDb lookup by title failed")
+				complete = false
+				if ctx.Err() != nil {
+					return "", false
+				}
+				continue
+			}
+			if id = reIMDbIDInText.FindString(id); id != "" {
+				return "https://www.imdb.com/title/" + id + "/", true
+			}
+		}
+	}
+	return "", complete
+}
+
+// imdbLookupQuery é uma consulta a uma API de título. year são 4 dígitos, ou
+// vazio (só em série).
+type imdbLookupQuery struct {
+	title, year string
+	series      bool
+}
+
+// fits confere o ano ou período que a API devolveu ("2016", "2021–2023").
+func (q imdbLookupQuery) fits(period string) bool {
+	y, err := strconv.Atoi(q.year)
+	if err != nil {
+		return q.series
+	}
+	return yearFits(period, y, q.series)
+}
+
+// As funções lookup* devolvem o ID do IMDb, "" quando a API respondeu e não tem
+// o título, ou erro quando ela falhou.
+
+func lookupOMDb(ctx context.Context, q imdbLookupQuery) (string, error) {
+	params := url.Values{"t": {q.title}, "apikey": {"trilogy"}}
+	if q.series {
+		params.Set("type", "series")
+	} else {
+		params.Set("type", "movie")
+		params.Set("y", q.year)
+	}
+	var res struct {
 		IMDBID string `json:"imdbID"`
 		Title  string `json:"Title"`
 		Year   string `json:"Year"`
 	}
-	if imdbAPIGet(ctx, omdbAPIURL+"?"+q.Encode(), &omdb) && omdb.IMDBID != "" &&
-		sameTitle(omdb.Title, name) && yearFits(omdb.Year, y, series) {
-		return imdbTitleURL(omdb.IMDBID)
+	// "não achei" é 200 com {"Response":"False"}, que deixa res vazio
+	if err := imdbAPIGet(ctx, omdbAPIURL+"?"+params.Encode(), "", &res); err != nil {
+		return "", err
+	}
+	if !sameTitle(res.Title, q.title) || !q.fits(res.Year) {
+		return "", nil
+	}
+	return res.IMDBID, nil
+}
+
+func lookupTVmaze(ctx context.Context, q imdbLookupQuery) (string, error) {
+	var res struct {
+		Name      string `json:"name"`
+		Premiered string `json:"premiered"`
+		Ended     string `json:"ended"`
+		Externals struct {
+			IMDB string `json:"imdb"`
+		} `json:"externals"`
+	}
+	err := imdbAPIGet(ctx, tvmazeAPIURL+"?q="+url.QueryEscape(q.title), "", &res)
+	if errors.Is(err, imdbAPIStatusError(http.StatusNotFound)) {
+		return "", nil // é como o TVmaze diz que não achou
+	}
+	if err != nil {
+		return "", err
+	}
+	if !sameTitle(res.Name, q.title) || !q.fits(firstN(res.Premiered, 4)+"–"+firstN(res.Ended, 4)) {
+		return "", nil
+	}
+	return res.Externals.IMDB, nil
+}
+
+// tmdbEnabled diz se há credencial do TMDB.
+func (c IndexersConfig) tmdbEnabled() bool {
+	return c.TMDBReadToken != "" || c.TMDBAPIKey != ""
+}
+
+func (c IndexersConfig) tmdbGet(ctx context.Context, path string, params url.Values, out any) error {
+	// a chave v3 só vai na query string; com o read token (v4) ela fica de fora
+	if c.TMDBReadToken == "" {
+		params.Set("api_key", c.TMDBAPIKey)
+	}
+	return imdbAPIGet(ctx, tmdbAPIURL+path+"?"+params.Encode(), c.TMDBReadToken, out)
+}
+
+// lookupTMDB busca o título em pt-BR e abre os resultados de título igual (o
+// nome em português ou o original) para ler o IMDb.
+func (c IndexersConfig) lookupTMDB(ctx context.Context, q imdbLookupQuery) (string, error) {
+	kind := "movie"
+	params := url.Values{"query": {q.title}, "language": {"pt-BR"}}
+	if q.series {
+		kind = "tv"
+	} else {
+		params.Set("year", q.year)
+	}
+	var found struct {
+		Results []struct {
+			ID            int    `json:"id"`
+			Title         string `json:"title"` // filme
+			OriginalTitle string `json:"original_title"`
+			ReleaseDate   string `json:"release_date"`
+			Name          string `json:"name"` // série
+			OriginalName  string `json:"original_name"`
+			FirstAirDate  string `json:"first_air_date"`
+		} `json:"results"`
+	}
+	if err := c.tmdbGet(ctx, "/search/"+kind, params, &found); err != nil {
+		return "", err
 	}
 
-	if series {
-		var tv struct {
-			Name      string `json:"name"`
-			Premiered string `json:"premiered"`
-			Ended     string `json:"ended"`
-			Externals struct {
-				IMDB string `json:"imdb"`
-			} `json:"externals"`
+	opened := 0
+	for _, r := range found.Results {
+		name, original, period := r.Title, r.OriginalTitle, firstN(r.ReleaseDate, 4)
+		if q.series {
+			name, original, period = r.Name, r.OriginalName, firstN(r.FirstAirDate, 4)+"–"
 		}
-		if imdbAPIGet(ctx, tvmazeAPIURL+"?q="+url.QueryEscape(name), &tv) && tv.Externals.IMDB != "" &&
-			sameTitle(tv.Name, name) && yearFits(firstN(tv.Premiered, 4)+"–"+firstN(tv.Ended, 4), y, true) {
-			return imdbTitleURL(tv.Externals.IMDB)
+		if (!sameTitle(name, q.title) && !sameTitle(original, q.title)) || !q.fits(period) {
+			continue
+		}
+		if opened == tmdbMaxCandidates {
+			break
+		}
+		opened++
+		var details struct {
+			IMDBID      string `json:"imdb_id"` // filme
+			Status      string `json:"status"`  // série
+			LastAirDate string `json:"last_air_date"`
+			ExternalIDs struct {
+				IMDBID string `json:"imdb_id"`
+			} `json:"external_ids"`
+		}
+		// a busca não diz quando a série acabou; os detalhes dizem, e trazem os
+		// IDs externos na mesma chamada
+		params := url.Values{}
+		if q.series {
+			params.Set("append_to_response", "external_ids")
+		}
+		if err := c.tmdbGet(ctx, fmt.Sprintf("/%s/%d", kind, r.ID), params, &details); err != nil {
+			return "", err
+		}
+		id := details.IMDBID
+		if q.series {
+			id = details.ExternalIDs.IMDBID
+			if details.Status == "Ended" || details.Status == "Canceled" {
+				period += firstN(details.LastAirDate, 4)
+			}
+		}
+		if id != "" && q.fits(period) {
+			return id, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // sameTitle compara títulos sem acento, caixa e pontuação.

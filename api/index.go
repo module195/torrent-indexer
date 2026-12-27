@@ -17,6 +17,7 @@ import (
 type Indexer struct {
 	config            IndexersConfig
 	redis             *cache.Redis
+	store             valueStore // redis, or nil without it
 	metrics           *monitoring.Metrics
 	requester         *requester.Requster
 	search            *meilisearch.SearchIndexer
@@ -65,6 +66,10 @@ var GlobalPostProcessors = []PostProcessorFunc{
 
 type IndexersConfig struct {
 	FallbackTitleEnabled bool
+	// TMDB credentials for the IMDb lookup by title; both empty turn TMDB off.
+	// The read token (v4) wins when both are set.
+	TMDBReadToken string
+	TMDBAPIKey    string
 }
 
 func NewIndexers(
@@ -83,6 +88,9 @@ func NewIndexers(
 		search:            si,
 		magnetMetadataAPI: mc,
 		postProcessors:    GlobalPostProcessors,
+	}
+	if redis != nil {
+		i.store = redis
 	}
 	if mc.IsEnabled() && si != nil && si.BaseURL != "" {
 		mc.OnFetched = i.indexMetadata

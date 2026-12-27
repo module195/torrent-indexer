@@ -749,21 +749,18 @@ func isSubtitleOnlyMagnet(dn string) bool {
 	return reBASubtitleWord.MatchString(dn) && !reBAVideoMarker.MatchString(dn)
 }
 
-// baixarApidoIMDBLookup busca o IMDb pelo nome (OMDb, depois TVmaze). Os
-// testes trocam por um stub.
-var baixarApidoIMDBLookup = fetchIMDBByTitle
-
 func getTorrentsBaixarApido(ctx context.Context, i *Indexer, link string) ([]schema.IndexedTorrent, error) {
 	doc, err := getDocument(ctx, i, link, baixarapido.URL)
 	if err != nil {
 		return nil, err
 	}
-	return parseBaixarApidoPage(doc, link)
+	return parseBaixarApidoPage(ctx, doc, link, i.imdbByTitle)
 }
 
 // parseBaixarApidoPage lê os releases de uma página /baixar/…, sem seeders
-// (o scrape de tracker vem depois da dedup).
-func parseBaixarApidoPage(doc *goquery.Document, link string) ([]schema.IndexedTorrent, error) {
+// (o scrape de tracker vem depois da dedup). lookupIMDB só é chamada quando a
+// página não traz o IMDb.
+func parseBaixarApidoPage(ctx context.Context, doc *goquery.Document, link string, lookupIMDB imdbTitleLookup) ([]schema.IndexedTorrent, error) {
 	h1 := strings.TrimSpace(doc.Find("h1").First().Text())
 	if h1 == "" {
 		return nil, fmt.Errorf("no title found at %s", link)
@@ -789,18 +786,17 @@ func parseBaixarApidoPage(doc *goquery.Document, link string) ([]schema.IndexedT
 		year = reBAYear.FindString(bodyText)
 	}
 
-	// IMDB: sameAs da página; OMDb/TVmaze só se ela não tiver
+	// IMDB: sameAs da página; a busca por título só se ela não tiver
 	imdb := meta.imdb
 	if imdb == "" {
 		imdb = reIMDbIDInText.FindString(bodyText)
 	}
 	if imdb == "" && h1 != "" {
-		// Série: o nome sem "- 2ª Temporada" e sem ano (o da temporada não
-		// é o da estreia). Com a temporada, TVmaze e OMDb não acham.
+		// Série: o nome sem "- 2ª Temporada", que nenhuma API acha.
 		if series := reBASeasonTail.ReplaceAllString(h1, ""); series != h1 && series != "" {
-			imdb = baixarApidoIMDBLookup(series, "")
+			imdb = lookupIMDB(ctx, series, year, true)
 		} else {
-			imdb = baixarApidoIMDBLookup(h1, year)
+			imdb = lookupIMDB(ctx, h1, year, false)
 		}
 	}
 	// Normaliza para URL completa
