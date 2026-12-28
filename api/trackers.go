@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/module195/torrent-indexer/cache"
+	"github.com/module195/torrent-indexer/magnet"
 	"github.com/module195/torrent-indexer/schema"
 	goscrape "github.com/module195/torrent-indexer/scrape"
 )
@@ -64,8 +65,10 @@ func trackerKey(tr string) string {
 
 // syncMagnetTrackers appends to the magnet the trackers it lacks, keeping
 // every other parameter as the site wrote it. Merging copies from several
-// sites unions Trackers but keeps the first copy's magnet.
+// sites unions Trackers but keeps the first copy's magnet. The malformed start
+// some posts print is repaired: a client can't open that magnet.
 func syncMagnetTrackers(t *schema.IndexedTorrent) {
+	t.MagnetLink = magnet.Repair(t.MagnetLink)
 	if len(t.Trackers) == 0 || !strings.HasPrefix(strings.ToLower(t.MagnetLink), "magnet:?") {
 		return
 	}

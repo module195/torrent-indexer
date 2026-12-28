@@ -1,8 +1,11 @@
 package handler
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/PuerkitoBio/goquery"
@@ -62,6 +65,58 @@ func Test_extractTorrentFilmesHDsLinks_search(t *testing.T) {
 	}
 	if strings.Join(links, " ") != strings.Join(want, " ") {
 		t.Errorf("links = %v, want %v", links, want)
+	}
+}
+
+// A busca por "300" acha posts que só citam o número no texto. Os cards têm a
+// marcação de v2-busca-the-boys.html.
+func Test_numericTitleLinks(t *testing.T) {
+	card := func(slug, title string) string {
+		return `<article class="film-card"><a class="film-card-link" href="https://site.example/` + slug + `/" aria-label="Ver ` + title +
+			` Dublado e Legendado Download"><h3 class="film-card-title">` + title + `</h3></a></article>`
+	}
+	page := card("a", "300 (2006)") + card("b", "300: A Ascensão do Império (2014)") + card("c", "The Boys 5ª Temporada (2026)") +
+		card("d", "Projeto X3000 (2020)") + card("e", "2012 (2009)") + card("f", "Os Vingadores (2012)") +
+		`<a class="film-card-link" href="https://site.example/sem-titulo/"></a>`
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(page))
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := extractTorrentFilmesHDsLinks(doc)
+	if len(links) != 7 {
+		t.Fatalf("links = %v", links)
+	}
+	for q, want := range map[string]string{"300": "a b sem-titulo", " 2012 ": "e sem-titulo", "5": "sem-titulo"} {
+		var got []string
+		for _, link := range numericTitleLinks(doc, links, q) {
+			got = append(got, strings.Trim(strings.TrimPrefix(link, "https://site.example"), "/"))
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("q=%q: %v, want %s", q, got, want)
+		}
+	}
+	for q, want := range map[string]bool{"300": true, "1917": true, "": false, "24 horas": false, "tt0416449": false} {
+		if isNumericQuery(q) != want {
+			t.Errorf("isNumericQuery(%q) != %v", q, want)
+		}
+	}
+}
+
+// A listagem com posts, mas nenhum com o número no título, é "nada encontrado":
+// nem falha, nem abre os posts.
+func Test_torrentFilmesHDs_numericWithoutMatch(t *testing.T) {
+	var posts atomic.Int32
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			posts.Add(1)
+		}
+		_, _ = w.Write([]byte(`<html><body><a class="film-card-link" href="http://` + r.Host + `/outro/"><h3 class="film-card-title">Outro Filme (2020)</h3></a></body></html>`))
+	}))
+	defer site.Close()
+	i := newTfhdsTestIndexer(t, site)
+	resp, err := i.fetchTorrentFilmesHDs(t.Context(), "300", "1")
+	if err != nil || resp.Results == nil || len(resp.Results) != 0 || posts.Load() != 0 {
+		t.Fatalf("resp = %+v, err = %v, posts = %d", resp, err, posts.Load())
 	}
 }
 

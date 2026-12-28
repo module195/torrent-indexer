@@ -45,6 +45,16 @@ func Test_syncMagnetTrackersLeavesBrokenMagnetAlone(t *testing.T) {
 	}
 }
 
+func Test_addPublicTrackersRepairsTheMagnetStart(t *testing.T) {
+	for _, start := range []string{"magnet:?xt3Durn:btih:", "magnet:?xt=urn3Abtih:", "magnet:?xt=urn:btih:"} {
+		torrents := []schema.IndexedTorrent{{InfoHash: testHash, MagnetLink: start + testHash + "&dn=Filme"}}
+		addPublicTrackers(torrents, nil)
+		if want := "magnet:?xt=urn:btih:" + testHash + "&dn=Filme"; torrents[0].MagnetLink != want {
+			t.Errorf("%s: magnet = %s, want %s", start, torrents[0].MagnetLink, want)
+		}
+	}
+}
+
 func Test_mergeMultiResultsPutsEveryCopysTrackersInTheMagnet(t *testing.T) {
 	calls := []multiCall{{Indexer: "a"}, {Indexer: "b"}}
 	results := map[int][]schema.IndexedTorrent{
