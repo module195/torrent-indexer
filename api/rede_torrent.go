@@ -30,8 +30,10 @@ var rede_torrent = IndexerMeta{
 }
 
 // redeTorrentPageConcurrency limita quantas páginas de título são abertas ao
-// mesmo tempo (a busca traz 20).
-const redeTorrentPageConcurrency = 6
+// mesmo tempo (a busca traz 20). Com 6, uma busca sem páginas em cache passava
+// de 4 s; se o site ficar mais lento ou bloquear, volte para 6. Acima de 10, o
+// requester (MaxIdleConnsPerHost) passa a reabrir conexões.
+const redeTorrentPageConcurrency = 10
 
 // redeTorrentPeers é o scrape de peers; variável só para o harness de
 // latência (m3_harness_test.go) trocar pelos trackers falsos.
@@ -85,9 +87,7 @@ func (i *Indexer) HandlerRedeTorrentIndexer(w http.ResponseWriter, r *http.Reque
 
 	sem := make(chan struct{}, redeTorrentPageConcurrency)
 	indexedTorrents := utils.ParallelFlatMap(links, func(link string) ([]schema.IndexedTorrent, error) {
-		sem <- struct{}{}
-		defer func() { <-sem }()
-		return getTorrentsRedeTorrent(ctx, i, link, targetURL)
+		return getTorrentsRedeTorrent(ctx, i, link, targetURL, sem)
 	})
 	if err := checkListing(ctx, metadata, page, doc, len(links), len(indexedTorrents)); err != nil {
 		i.writeIndexerError(w, metadata.Label, err)
@@ -146,29 +146,43 @@ func extractRedeTorrentLinks(doc *goquery.Document) []string {
 	return links
 }
 
-func getTorrentsRedeTorrent(ctx context.Context, i *Indexer, link, referer string) ([]schema.IndexedTorrent, error) {
+// openRedeTorrentPage baixa e lê uma página de título e acha o IMDb dela,
+// ocupando uma vaga de sem.
+func openRedeTorrentPage(ctx context.Context, i *Indexer, link, referer string, sem chan struct{}) (page redeTorrentPage, releases []redeTorrentRelease, imdbLink string, err error) {
+	sem <- struct{}{}
+	defer func() { <-sem }()
+
 	doc, err := getDocument(ctx, i, link, referer)
 	if err != nil {
-		return nil, err
+		return page, nil, "", err
 	}
 
-	page, releases := parseRedeTorrentPage(doc)
+	page, releases = parseRedeTorrentPage(doc)
 	if page.Title == "" {
-		return nil, fmt.Errorf("could not extract title from %s", link)
+		return page, nil, "", fmt.Errorf("could not extract title from %s", link)
 	}
 	// sem magnet não vale a busca por título
 	if len(releases) == 0 {
-		return nil, nil
+		return page, nil, "", nil
 	}
 
-	imdbLink := page.IMDB
+	imdbLink = page.IMDB
 	if imdbLink == "" {
 		imdbLink = i.imdbByTitle(ctx, redeTorrentIMDBSearch(page), page.Year, page.Series)
 	}
 	if imdbLink != "" && !strings.HasPrefix(imdbLink, "http") {
 		imdbLink = "https://www.imdb.com/title/" + imdbLink + "/"
 	}
+	return page, releases, imdbLink, nil
+}
 
+func getTorrentsRedeTorrent(ctx context.Context, i *Indexer, link, referer string, sem chan struct{}) ([]schema.IndexedTorrent, error) {
+	page, releases, imdbLink, err := openRedeTorrentPage(ctx, i, link, referer, sem)
+	if err != nil {
+		return nil, err
+	}
+
+	// fora da vaga: a espera pelos trackers não usa o site
 	indexedTorrents := buildEach(rede_torrent.Label, releases, func(_ int, rel redeTorrentRelease) (schema.IndexedTorrent, bool) {
 		done := phaseMeterFrom(ctx).time(stepPeers)
 		peer, seed, err := redeTorrentPeers(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
