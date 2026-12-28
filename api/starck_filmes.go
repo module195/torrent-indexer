@@ -153,10 +153,11 @@ func starckFilmesIMDBSearch(page starckFilmesPage, link string) (title string, s
 	if title == "" {
 		title = page.Title
 	}
-	if !reStarckSeasonSlug.MatchString(link) {
+	if _, season := cutSeason(page.Title); !season && !reStarckSeriesSlug.MatchString(link) {
 		return title, false
 	}
-	return strings.TrimSpace(reSeasonTitleTail.ReplaceAllString(title, "")), true
+	title, _ = cutSeason(title)
+	return title, true
 }
 
 // starckFilmesPage is what a title page says about the whole title.
@@ -311,8 +312,14 @@ func starckFilmesDateFromLink(link string) time.Time {
 // default 24 h would hide a new episode for up to a day.
 const starckSeasonPageTTL = time.Hour
 
-// reStarckSeasonSlug matches the slug of a season page
-// (".../outlander-blood-of-my-blood-2-temporada-2026-19-09-2026/").
+// reStarckSeriesSlug matches the slug of any series page. The older ones have no
+// date after the season (".../the-boys-3-temporada/"), or hold every season
+// (".../breaking-bad-todas-as-temporadas-completas/").
+var reStarckSeriesSlug = regexp.MustCompile(`-(?:\d+-temporada|todas-as-temporadas)(?:[-/]|$)`)
+
+// reStarckSeasonSlug matches the slug of a season page that may still get
+// episodes (".../outlander-blood-of-my-blood-2-temporada-2026-19-09-2026/"). The
+// older pages, without a date, are of seasons that ended.
 var reStarckSeasonSlug = regexp.MustCompile(`-\d+-temporada-`)
 
 // starckFilmesPageTTL returns the document cache TTL for a title page: short

@@ -87,6 +87,20 @@ func cleanIMDBTitle(title string) string {
 	return strings.Trim(title, " -:")
 }
 
+// reAllSeasonsTail é o fim do título de uma página com a série inteira.
+var reAllSeasonsTail = regexp.MustCompile(`(?i)[\s:–-]*\btodas\s+as\s+temporadas\b.*$`)
+
+// cutSeason tira a temporada do fim do título ("Lupin 4ª Temporada" -> "Lupin")
+// e diz se ela estava lá. Página com temporada no título é de série: buscada
+// como filme, pega o filme de mesmo nome que saiu no ano da temporada. Num
+// título que começa pelo que parece temporada ("S21") não sobra nome, e found é
+// false.
+func cutSeason(title string) (name string, found bool) {
+	title = strings.TrimSpace(title)
+	name = strings.TrimSpace(reSeasonTitleTail.ReplaceAllString(reAllSeasonsTail.ReplaceAllString(title, ""), ""))
+	return name, name != "" && name != title
+}
+
 // imdbTitleLookup acha o link do IMDb de um título, ou "" (ver Indexer.imdbByTitle).
 type imdbTitleLookup func(ctx context.Context, title, year string, series bool) string
 

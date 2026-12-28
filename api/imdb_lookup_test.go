@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PuerkitoBio/goquery"
+
 	"github.com/module195/torrent-indexer/cache"
 )
 
@@ -150,6 +152,8 @@ func (f *fakeTitleAPIs) omdb(r *http.Request) (string, string) {
 		return call, imdbSample("omdb-severance-series")
 	case "t=The Boys type=series y=":
 		return call, imdbSample("omdb-the-boys-series")
+	case "t=The Boys type=movie y=2022":
+		return call, `{"Title":"The Boys","Year":"2022","imdbID":"tt22298582"}`
 	case "t=The Boys type=movie y=2024":
 		return call, imdbSample("omdb-the-boys-y2024")
 	case "t=The Boys type=movie y=2026":
@@ -378,8 +382,9 @@ func Test_imdbAPIGet_errorHidesURL(t *testing.T) {
 }
 
 func Test_starckFilmesIMDBSearch(t *testing.T) {
-	const season = "https://starckfilmes-v37.com/catalog/lupin-4-temporada-2026-23-10-2026/"
-	const movie = "https://starckfilmes-v37.com/catalog/homem-aranha-um-novo-dia-2026-05-10-2026/"
+	const catalog = "https://starckfilmes-v37.com/catalog/"
+	const season = catalog + "lupin-4-temporada-2026-23-10-2026/"
+	const movie = catalog + "homem-aranha-um-novo-dia-2026-05-10-2026/"
 	cases := []struct {
 		page   starckFilmesPage
 		link   string
@@ -389,11 +394,72 @@ func Test_starckFilmesIMDBSearch(t *testing.T) {
 		{starckFilmesPage{Title: "Lupin 4ª Temporada"}, season, "Lupin", true},
 		{starckFilmesPage{Title: "Lupin 4ª Temporada", OriginalTitle: "Lupin"}, season, "Lupin", true},
 		{starckFilmesPage{Title: "Homem-Aranha: Um Novo Dia", OriginalTitle: "Spider-Man: Brand New Day"}, movie, "Spider-Man: Brand New Day", false},
+		// the slugs of the older pages end at the season
+		{starckFilmesPage{Title: "The Boys 1ª Temporada", OriginalTitle: "The Boys"}, catalog + "the-boys-1-temporada/", "The Boys", true},
+		{starckFilmesPage{Title: "The Boys 2ª Temporada Completa", OriginalTitle: "The Boys"}, catalog + "the-boys-2-temporada-completa/", "The Boys", true},
+		{starckFilmesPage{Title: "The Boys 3º Temporada", OriginalTitle: "The Boys"}, catalog + "the-boys-3-temporada/", "The Boys", true},
+		{starckFilmesPage{Title: "The Boys 4ª Temporada"}, catalog + "the-boys-4-temporada", "The Boys", true},
+		{starckFilmesPage{Title: "The Boys 5ª Temporada", OriginalTitle: "The Boys"}, catalog + "the-boys-5-temporada-2026-08-04-2026/", "The Boys", true},
+		{starckFilmesPage{Title: "Matéria Escura 1ª Temporada", OriginalTitle: "Dark Matter"}, catalog + "matéria-escura-1-temporada/", "Dark Matter", true},
+		{starckFilmesPage{Title: "Breaking Bad – Todas as Temporadas Completas"}, catalog + "breaking-bad-todas-as-temporadas-completas/", "Breaking Bad", true},
+		// only one of the two says it
+		{starckFilmesPage{Title: "The Boys", OriginalTitle: "The Boys"}, catalog + "the-boys-3-temporada/", "The Boys", true},
+		{starckFilmesPage{Title: "The Boys 3ª Temporada", OriginalTitle: "The Boys"}, catalog + "the-boys/", "The Boys", true},
+		// movies
+		{starckFilmesPage{Title: "Temporada de Caça", OriginalTitle: "Open Season"}, catalog + "temporada-de-caca/", "Open Season", false},
+		{starckFilmesPage{Title: "S21: A Máquina de Morte do Khmer Vermelho"}, catalog + "s21-a-maquina-de-morte/", "S21: A Máquina de Morte do Khmer Vermelho", false},
 	}
 	for _, c := range cases {
 		if title, series := starckFilmesIMDBSearch(c.page, c.link); title != c.title || series != c.series {
 			t.Errorf("%+v: got %q %v, want %q %v", c.page, title, series, c.title, c.series)
 		}
+	}
+}
+
+// A season page never gets the movie of the same name and year: The Boys S03 is
+// of 2022, and so is a Korean movie called The Boys.
+func Test_starckSeasonPageDoesNotGetTheMovie(t *testing.T) {
+	apis := startFakeTitleAPIs(t)
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(`<div class="post"><div class="capa"><div class="post-description"><h2>The Boys 3º Temporada</h2>
+		<p><span>Nome Original:</span><span>The Boys</span></p><p><span>Lançamento:</span><span>2022</span></p></div></div></div>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := parseStarckFilmesPage(doc)
+	title, series := starckFilmesIMDBSearch(page, "https://starckfilmes-v37.com/catalog/the-boys-3-temporada/")
+	got := (&Indexer{}).imdbByTitle(context.Background(), title, page.Year, series)
+	if calls := apis.takeCalls(); page.Year != "2022" || got != imdbLink("tt1190634") || !slices.Equal(calls, []string{"omdb t=The Boys type=series y="}) {
+		t.Errorf("year %q, IMDb %q, calls %v", page.Year, got, calls)
+	}
+}
+
+// The same decision on the other two sites that look the IMDb up by title.
+func Test_seasonPagesAreSeries(t *testing.T) {
+	for _, page := range []redeTorrentPage{
+		{Title: "The Boys - 3ª Temporada", OriginalTitle: "The Boys", Series: true},
+		{Title: "The Boys - 3ª Temporada", OriginalTitle: "The Boys"}, // no TVSeries in the JSON-LD
+		{Title: "The Boys - Todas as Temporadas"},
+		{Title: "The Boys", Series: true},
+	} {
+		if title, series := redeTorrentIMDBSearch(page); title != "The Boys" || !series {
+			t.Errorf("rede_torrent %+v: got %q %v", page, title, series)
+		}
+	}
+	if title, series := redeTorrentIMDBSearch(redeTorrentPage{Title: "Moana", OriginalTitle: "Moana"}); title != "Moana" || series {
+		t.Errorf("rede_torrent movie: got %q %v", title, series)
+	}
+
+	for page, want := range map[string]string{
+		"The Boys 3ª Temporada (2022)":            "The Boys",
+		"The Boys 3º Temporada (2022)":            "The Boys",
+		"The Boys 3 Temporada Torrent Dual Áudio": "The Boys",
+	} {
+		if title, series := torrentFilmesHDsIMDBSearch(page); title != want || !series {
+			t.Errorf("torrentfilmeshds %q: got %q %v", page, title, series)
+		}
+	}
+	if title, series := torrentFilmesHDsIMDBSearch("Moana (2026)"); title != "Moana" || series {
+		t.Errorf("torrentfilmeshds movie: got %q %v", title, series)
 	}
 }
 
