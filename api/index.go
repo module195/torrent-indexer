@@ -70,6 +70,9 @@ type IndexersConfig struct {
 	// The read token (v4) wins when both are set.
 	TMDBReadToken string
 	TMDBAPIKey    string
+	// BetorDump says the dump sync is on: /indexers/betor answers IMDb queries
+	// from Meilisearch once a full sync has ended.
+	BetorDump bool
 }
 
 func NewIndexers(

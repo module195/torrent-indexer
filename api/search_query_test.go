@@ -20,7 +20,7 @@ func Test_searchQueryParamsAreInCacheKey(t *testing.T) {
 	got := parseSearchQuery(context.Background(), params)
 	v := reflect.ValueOf(*got)
 	for k := range v.NumField() {
-		if name := v.Type().Field(k).Name; name != "skipIndexing" && v.Field(k).IsZero() {
+		if name := v.Type().Field(k).Name; name != "skipIndexing" && name != "indexer" && v.Field(k).IsZero() {
 			t.Errorf("%s is not set: add its parameter to this test and to cacheKeyParams", name)
 		}
 	}

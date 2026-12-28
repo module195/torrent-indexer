@@ -120,7 +120,7 @@ func TestEnsureSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	if method != http.MethodPatch || path != "/indexes/torrents/settings" ||
-		!slices.Equal(body["filterableAttributes"], []string{"imdb_id"}) ||
+		!slices.Equal(body["filterableAttributes"], []string{"imdb_id", "betor_dump"}) ||
 		!slices.Equal(body["sortableAttributes"], []string{"date_ts", "seed_count"}) {
 		t.Errorf("sent %s %s %v", method, path, body)
 	}

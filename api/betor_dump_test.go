@@ -54,7 +54,7 @@ func TestBetorDumpTorrentYearFromProviderURLAndNoSize(t *testing.T) {
 	if got.InfoHash != "8ae99c15f568cbb58714f94008f397b78a218e5a" {
 		t.Errorf("InfoHash = %q, want lowercase hex", got.InfoHash)
 	}
-	doc := compactTorrentDocument(got)
+	doc := compactTorrentDocument(got, imdbSourceBetor)
 	for _, k := range []string{"size", "date", "files", "imdb"} {
 		if _, ok := doc[k]; ok {
 			t.Errorf("empty field %q must be left out of the document", k)
@@ -104,6 +104,10 @@ func TestBetorDumpRunUpsertsWithPut(t *testing.T) {
 	var method string
 	var docs []map[string]any
 	meili := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/documents/fetch") {
+			_, _ = io.WriteString(w, `{"results":[]}`)
+			return
+		}
 		method = r.Method
 		_ = json.NewDecoder(r.Body).Decode(&docs)
 		w.WriteHeader(http.StatusAccepted)
@@ -131,11 +135,11 @@ func Test_compactTorrentDocumentIMDbIDAndDate(t *testing.T) {
 		InfoHash: "aa",
 		IMDB:     "https://www.imdb.com/pt/title/TT0096697/",
 		Date:     date,
-	})
+	}, imdbSourceSite)
 	if doc["imdb_id"] != "tt0096697" || doc["date_ts"] != date.Unix() {
 		t.Errorf("imdb_id=%v date_ts=%v", doc["imdb_id"], doc["date_ts"])
 	}
-	if doc := compactTorrentDocument(schema.IndexedTorrent{InfoHash: "bb"}); doc["imdb_id"] != nil || doc["date_ts"] != nil {
+	if doc := compactTorrentDocument(schema.IndexedTorrent{InfoHash: "bb"}, imdbSourceSite); doc["imdb_id"] != nil || doc["imdb_src"] != nil || doc["date_ts"] != nil {
 		t.Errorf("empty fields must stay out: %v", doc)
 	}
 }
@@ -146,21 +150,21 @@ func Test_compactTorrentDocumentIMDbIDAndDate(t *testing.T) {
 // (security audit 18/11).
 func TestDecodeBetorDumpBounded(t *testing.T) {
 	empties := "[" + strings.Repeat("{},", 1_000_000) + `{"magnet_xt":"urn:btih:8AE99C15F568CBB58714F94008F397B78A218E5A"}]`
-	items, err := decodeBetorDump(strings.NewReader(empties), 10)
+	items, err := decodeBetorDump(strings.NewReader(empties), 10, 5000)
 	if err != nil || len(items) != 1 {
 		t.Fatalf("decode = %d items, %v; want 1 item", len(items), err)
 	}
 
 	many := "[" + strings.Repeat(`{"magnet_xt":"x"},`, 10) + `{"magnet_xt":"x"}]`
-	if _, err := decodeBetorDump(strings.NewReader(many), 10); err == nil {
+	if _, err := decodeBetorDump(strings.NewReader(many), 10, 5000); err == nil {
 		t.Fatal("11 items over a cap of 10 must fail")
 	}
-	if items, err := decodeBetorDump(strings.NewReader(many), 11); err != nil || len(items) != 11 {
+	if items, err := decodeBetorDump(strings.NewReader(many), 11, 5000); err != nil || len(items) != 11 {
 		t.Fatalf("decode = %d items, %v; want 11", len(items), err)
 	}
 
 	for _, bad := range []string{`{"magnet_xt":"x"}`, `[{"magnet_xt":"x"}`, ``} {
-		if _, err := decodeBetorDump(strings.NewReader(bad), 10); err == nil {
+		if _, err := decodeBetorDump(strings.NewReader(bad), 10, 5000); err == nil {
 			t.Errorf("decode(%q) must fail", bad)
 		}
 	}
@@ -178,7 +182,7 @@ func TestDecodeBetorDumpLanguagesBounded(t *testing.T) {
 	b.WriteString(strings.Repeat(`,""`, 1_000_000))
 	b.WriteString(`]},{"magnet_xt":"x","languages":null},{"magnet_xt":"x"}]`)
 
-	items, err := decodeBetorDump(strings.NewReader(b.String()), 10)
+	items, err := decodeBetorDump(strings.NewReader(b.String()), 10, 5000)
 	if err != nil || len(items) != 3 {
 		t.Fatalf("decode = %d items, %v; want 3", len(items), err)
 	}
@@ -193,7 +197,7 @@ func TestDecodeBetorDumpLanguagesBounded(t *testing.T) {
 		t.Errorf("null or missing languages = %q, %q; want nil", items[1].Languages, items[2].Languages)
 	}
 
-	ok, err := decodeBetorDump(strings.NewReader(`[{"magnet_xt":"x","languages": [ "p\"t" , "en\\" ,"\u0070t"]},{"magnet_xt":"x","languages":[]}]`), 10)
+	ok, err := decodeBetorDump(strings.NewReader(`[{"magnet_xt":"x","languages": [ "p\"t" , "en\\" ,"\u0070t"]},{"magnet_xt":"x","languages":[]}]`), 10, 5000)
 	if err != nil || len(ok) != 2 {
 		t.Fatalf("decode = %d items, %v; want 2", len(ok), err)
 	}
@@ -202,7 +206,7 @@ func TestDecodeBetorDumpLanguagesBounded(t *testing.T) {
 	}
 
 	for _, bad := range []string{`[{"magnet_xt":"x","languages":"pt"}]`, `[{"magnet_xt":"x","languages":[1]}]`, `[{"magnet_xt":"x","languages":[["pt"]]}]`} {
-		if _, err := decodeBetorDump(strings.NewReader(bad), 10); err == nil {
+		if _, err := decodeBetorDump(strings.NewReader(bad), 10, 5000); err == nil {
 			t.Errorf("decode(%s) must fail", bad)
 		}
 	}

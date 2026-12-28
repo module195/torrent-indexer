@@ -157,16 +157,17 @@ func main() {
 		logging.Info().Msg("Betor dump sync disabled by BETOR_DUMP=false")
 	}
 	if dumpEnabled && searchIndex.BaseURL != "" {
-		interval := 8 * time.Hour
+		interval := 2 * time.Hour
 		if v := os.Getenv("BETOR_DUMP_INTERVAL"); v != "" {
 			if d, err := str2duration.ParseDuration(v); err == nil && d >= time.Minute {
 				interval = d
 			} else {
-				logging.Error().Str("value", v).Msg("Invalid BETOR_DUMP_INTERVAL; using 8h")
+				logging.Error().Str("value", v).Msg("Invalid BETOR_DUMP_INTERVAL; using 2h")
 			}
 		}
+		icfg.BetorDump = true
 		logging.Info().Str("url", dumpURL).Dur("interval", interval).Msg("Enabling betor dump sync")
-		(&handler.BetorDumpSync{URL: dumpURL, Interval: interval, Search: searchIndex, Redis: redis, Metrics: metrics}).Start(context.Background())
+		(&handler.BetorDumpSync{URL: dumpURL, Interval: interval, Search: searchIndex, Store: redis, Metrics: metrics}).Start(context.Background())
 	}
 
 	indexers := handler.NewIndexers(icfg, redis, metrics, req, searchIndex, magnetMetadataAPI)
@@ -208,11 +209,13 @@ func main() {
 	multi.Stats = stats
 	multi.Metrics = metrics
 	indexerMux.Handle("/indexers/multi", multi)
-	indexerMux.Handle("/sources", handler.NewSourcesHandler(stats, searchIndex, handler.Features{
+	sources := handler.NewSourcesHandler(stats, searchIndex, handler.Features{
 		Multi:         true,
 		XCache:        true,
 		ResponseCache: respCache != nil,
-	}))
+	})
+	sources.BetorDump = indexers.BetorDumpStatus
+	indexerMux.Handle("/sources", sources)
 	indexerMux.HandleFunc("/search", search.SearchTorrentHandler)
 	indexerMux.HandleFunc("/search/health", search.HealthHandler)
 	indexerMux.HandleFunc("/search/stats", search.StatsHandler)

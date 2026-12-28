@@ -170,12 +170,16 @@ func SendToSearchIndexer(i *Indexer, q *SearchQuery, torrents []schema.IndexedTo
 	// document would wipe the IMDb link the dump stored for the same hash, and
 	// the IMDb search of /search would stop finding the release. The similarity
 	// is left out too, it belongs to this request's query.
+	source := imdbSourceSite
+	if q != nil {
+		source = imdbSourceOf(q.indexer)
+	}
 	docs := make([]map[string]any, 0, len(torrents))
 	for _, it := range torrents {
 		if it.InfoHash == "" {
 			continue // Meilisearch fails the whole batch over one document without id
 		}
-		doc := compactTorrentDocument(it)
+		doc := compactTorrentDocument(it, source)
 		if it.SeedCount == 0 && it.LeechCount == 0 {
 			// the tracker scrape failed or was skipped: keep the counts the
 			// dump or an earlier scrape stored, /search sorts by them

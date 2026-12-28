@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -189,12 +190,74 @@ func (t *SearchIndexer) SearchTorrent(ctx context.Context, query string, limit i
 	return t.search(ctx, query, limit, attributes, "last")
 }
 
-// Settings the index needs: imdb_id filterable and date_ts/seed_count
-// sortable, for SearchTorrentByIMDB. Only these two lists are sent, the
-// other settings stay as they are.
+// Settings the index needs: imdb_id and betor_dump filterable and
+// date_ts/seed_count sortable, for SearchTorrentByIMDB and SearchBetorDump.
+// Only these two lists are sent, the other settings stay as they are.
 var indexSettings = map[string]any{
-	"filterableAttributes": []string{"imdb_id"},
+	"filterableAttributes": []string{"imdb_id", "betor_dump"},
 	"sortableAttributes":   []string{"date_ts", "seed_count"},
+}
+
+// ErrIndexNotFound is returned by FetchDocuments when the index doesn't exist.
+var ErrIndexNotFound = errors.New("index not found")
+
+// FetchDocuments decodes into out (a pointer to a slice) the given fields of
+// the documents with these ids. Ids that are not stored are left out.
+func (t *SearchIndexer) FetchDocuments(ctx context.Context, ids, fields []string, out any) error {
+	url := fmt.Sprintf("%s/indexes/%s/documents/fetch", t.BaseURL, t.IndexName)
+	jsonData, err := json.Marshal(map[string]any{
+		"ids":    ids,
+		"fields": fields,
+		"limit":  len(ids), // the default is 20
+	})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewBuffer(jsonData))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if t.APIKey != "" {
+		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", t.APIKey))
+	}
+	resp, err := t.Client.Do(req)
+	if err != nil {
+		return fmt.Errorf("failed to fetch documents: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		var apiErr struct {
+			Code string `json:"code"`
+		}
+		if resp.StatusCode == http.StatusNotFound && json.Unmarshal(body, &apiErr) == nil && apiErr.Code == "index_not_found" {
+			return ErrIndexNotFound
+		}
+		return fmt.Errorf("fetch documents: status %d, body: %s", resp.StatusCode, body)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&struct {
+		Results any `json:"results"`
+	}{out}); err != nil {
+		return fmt.Errorf("failed to parse documents: %w", err)
+	}
+	return nil
+}
+
+// SearchBetorDump returns the releases of an IMDb ID that the betor dump sync
+// stored, newest first.
+func (t *SearchIndexer) SearchBetorDump(ctx context.Context, imdbID string, limit int) ([]schema.IndexedTorrent, error) {
+	hits, err := t.query(ctx, map[string]any{
+		"q":      "",
+		"limit":  limit,
+		"filter": fmt.Sprintf("imdb_id = %q AND betor_dump = true", imdbID),
+		"sort":   []string{"date_ts:desc"},
+	})
+	if err != nil && ctx.Err() == nil {
+		// most likely the filterable attributes are not applied
+		t.reapplySettingsSoon()
+	}
+	return hits, err
 }
 
 // EnsureSettings applies indexSettings. Meilisearch treats the same settings

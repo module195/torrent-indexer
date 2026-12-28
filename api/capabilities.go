@@ -376,6 +376,8 @@ type IndexerStatus struct {
 	Samples             int    `json:"samples"`
 	// RetryAfterS is set only while unhealthy: seconds until it is offered again.
 	RetryAfterS *int64 `json:"retry_after_s,omitempty"`
+	// Dump is set only for betor, with the dump sync on and a sync done.
+	Dump *BetorDumpStatus `json:"dump,omitempty"`
 }
 
 // Snapshot returns the status of every active indexer, in ActiveIndexers order.
@@ -457,6 +459,8 @@ type SourcesHandler struct {
 	stats    *IndexerStats
 	search   *meilisearch.SearchIndexer
 	features Features
+	// BetorDump, when set, gives the "dump" of the betor entry.
+	BetorDump func(context.Context) *BetorDumpStatus
 
 	meiliMu        sync.Mutex
 	meiliHealthy   bool
@@ -486,7 +490,15 @@ func (h *SourcesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		payload[k] = v
 	}
 	payload["api_version"] = 2
-	payload["indexers"] = h.stats.Snapshot()
+	indexers := h.stats.Snapshot()
+	if h.BetorDump != nil {
+		for k := range indexers {
+			if indexers[k].Name == "betor" {
+				indexers[k].Dump = h.BetorDump(r.Context())
+			}
+		}
+	}
+	payload["indexers"] = indexers
 	payload["search"] = map[string]bool{"meilisearch": h.isMeiliHealthy()}
 	payload["features"] = h.features
 
