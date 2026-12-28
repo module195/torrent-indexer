@@ -482,7 +482,7 @@ func (h *SourcesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	HandlerIndex(bw, r)
 	var base map[string]json.RawMessage
 	if err := json.Unmarshal(bw.buf.Bytes(), &base); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	payload := make(map[string]any, len(base)+4)
@@ -504,7 +504,7 @@ func (h *SourcesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(payload); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
 	}
 }
 

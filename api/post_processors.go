@@ -707,6 +707,21 @@ func releaseHasQuality(title, quality string) bool {
 	return false
 }
 
+var reDualAudio = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])dual(?:$|[^a-z0-9])`)
+
+var engAudioTag = strings.ToLower(schema.Audio(schema.AudioEnglish).String())
+
+// isUnnamedDual says the release is "Dual Áudio" but only Portuguese is known:
+// some pages list just the dub. The other track is the original one, nearly
+// always English, so audio=eng keeps it instead of dropping every Dual. The
+// audio field stays as the source gave it.
+func isUnnamedDual(it schema.IndexedTorrent) bool {
+	if len(it.Audio) != 1 || it.Audio[0].String() != schema.Audio(schema.AudioPortuguese).String() {
+		return false
+	}
+	return reDualAudio.MatchString(it.Title)
+}
+
 // FilterBy filters the results based on various query parameters
 func FilterBy(_ *Indexer, q *SearchQuery, torrents []schema.IndexedTorrent) []schema.IndexedTorrent {
 	if len(q.Audio) == 0 && q.Year == "" && q.IMDb == "" && q.Season == 0 && q.Episode == 0 && q.Quality == "" {
@@ -727,7 +742,7 @@ func FilterBy(_ *Indexer, q *SearchQuery, torrents []schema.IndexedTorrent) []sc
 
 	return utils.Filter(torrents, func(it schema.IndexedTorrent) bool {
 		if len(q.Audio) > 0 {
-			hasAudio := false
+			hasAudio := slices.Contains(q.Audio, engAudioTag) && isUnnamedDual(it)
 			for _, audio := range it.Audio {
 				if slices.Contains(q.Audio, strings.ToLower(audio.String())) {
 					hasAudio = true
