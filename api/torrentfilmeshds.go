@@ -310,6 +310,17 @@ func torrentFilmesHDsPageTitle(doc *goquery.Document) string {
 	return title
 }
 
+// torrentFilmesHDsIMDBSearch tira do título da página a temporada e as tags, para
+// achar o IMDb, e diz se é série.
+func torrentFilmesHDsIMDBSearch(title string) (search string, series bool) {
+	search = title
+	search = regexp.MustCompile(`(?i)\s*\d+[ªºa]?\s*temporada\s*`).ReplaceAllString(search, " ")
+	search = regexp.MustCompile(`(?i)\s*(torrent|download|dual|áudio|audio|dublado|legendado|brazilian)\s*`).ReplaceAllString(search, " ")
+	search = regexp.MustCompile(`\([^)]*\)`).ReplaceAllString(search, " ")
+	search = regexp.MustCompile(`\s+`).ReplaceAllString(strings.TrimSpace(search), " ")
+	return search, reShowSeason.MatchString(title)
+}
+
 func getTorrentsTorrentFilmesHDs(ctx context.Context, i *Indexer, link string) ([]schema.IndexedTorrent, error) {
 	doc, err := getDocument(ctx, i, link, torrentFilmesHDs.URL)
 	if err != nil {
@@ -343,12 +354,8 @@ func getTorrentsTorrentFilmesHDs(ctx context.Context, i *Indexer, link string) (
 	}
 	// 3. Fallback: busca por título (limpa temporada/episódio/tags antes)
 	if imdbLink == "" && title != "" {
-		searchTitle := title
-		searchTitle = regexp.MustCompile(`(?i)\s*\d+[ªºa]?\s*temporada\s*`).ReplaceAllString(searchTitle, " ")
-		searchTitle = regexp.MustCompile(`(?i)\s*(torrent|download|dual|áudio|audio|dublado|legendado|brazilian)\s*`).ReplaceAllString(searchTitle, " ")
-		searchTitle = regexp.MustCompile(`\([^)]*\)`).ReplaceAllString(searchTitle, " ")
-		searchTitle = regexp.MustCompile(`\s+`).ReplaceAllString(strings.TrimSpace(searchTitle), " ")
-		imdbLink = i.imdbByTitle(ctx, searchTitle, year, reShowSeason.MatchString(title))
+		searchTitle, series := torrentFilmesHDsIMDBSearch(title)
+		imdbLink = i.imdbByTitle(ctx, searchTitle, year, series)
 	}
 	// Normaliza para URL completa
 	if imdbLink != "" && !strings.HasPrefix(imdbLink, "http") {

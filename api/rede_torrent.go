@@ -168,7 +168,8 @@ func openRedeTorrentPage(ctx context.Context, i *Indexer, link, referer string, 
 
 	imdbLink = page.IMDB
 	if imdbLink == "" {
-		imdbLink = i.imdbByTitle(ctx, redeTorrentIMDBSearch(page), page.Year, page.Series)
+		title, series := redeTorrentIMDBSearch(page)
+		imdbLink = i.imdbByTitle(ctx, title, page.Year, series)
 	}
 	if imdbLink != "" && !strings.HasPrefix(imdbLink, "http") {
 		imdbLink = "https://www.imdb.com/title/" + imdbLink + "/"
@@ -378,16 +379,18 @@ func parseRedeTorrentPage(doc *goquery.Document) (redeTorrentPage, []redeTorrent
 
 // redeTorrentIMDBSearch escolhe o título para achar o IMDb quando a página não
 // traz: o título original, em série sem a temporada ("Lupin S04" -> "Lupin",
-// "Wheres Wanda? Season 2" -> "Wheres Wanda?").
-func redeTorrentIMDBSearch(page redeTorrentPage) string {
-	title := page.OriginalTitle
+// "Wheres Wanda? Season 2" -> "Wheres Wanda?"). É série quando o JSON-LD diz ou
+// quando o título da página traz a temporada.
+func redeTorrentIMDBSearch(page redeTorrentPage) (title string, series bool) {
+	title = page.OriginalTitle
 	if title == "" {
 		title = page.Title
 	}
-	if page.Series {
-		return strings.TrimSpace(reSeasonTitleTail.ReplaceAllString(title, ""))
+	if _, season := cutSeason(page.Title); !season && !page.Series {
+		return title, false
 	}
-	return title
+	title, _ = cutSeason(title)
+	return title, true
 }
 
 // buildRedeTorrentFallbackQueries gera buscas alternativas quando a original falha.

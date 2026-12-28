@@ -113,7 +113,7 @@ func Test_parseRedeTorrentPage_seasonPack(t *testing.T) {
 		t.Errorf("audio %v", got)
 	}
 	// series: original title without the season
-	if title := redeTorrentIMDBSearch(page); title != "Lupin" {
+	if title, series := redeTorrentIMDBSearch(page); title != "Lupin" || !series {
 		t.Errorf("imdb search: %q", title)
 	}
 }
@@ -127,7 +127,7 @@ func Test_parseRedeTorrentPage_gluedEpisode(t *testing.T) {
 	if r := rels[0]; r.Title != "Onde Está a Wanda? S02E01 WEB-DL 1080P" || r.Size == "" {
 		t.Errorf("release: %q %q", r.Title, r.Size)
 	}
-	if title := redeTorrentIMDBSearch(page); title != "Wheres Wanda?" {
+	if title, series := redeTorrentIMDBSearch(page); title != "Wheres Wanda?" || !series {
 		t.Errorf("imdb search title %q", title)
 	}
 }
@@ -140,7 +140,7 @@ func Test_parseRedeTorrentPage_collection(t *testing.T) {
 	if len(rels) != 1 || rels[0].InfoHash != "7bbe26520d8274adf28e1631fa5d3b9264459577" || len(rels[0].Trackers) < 10 {
 		t.Fatalf("releases: %+v", rels)
 	}
-	if title := redeTorrentIMDBSearch(page); title != "Bad Boys Collection" {
+	if title, series := redeTorrentIMDBSearch(page); title != "Bad Boys Collection" || series {
 		t.Errorf("imdb search: %q", title)
 	}
 }
