@@ -4,7 +4,11 @@ services:
   torrent-indexer:
     # Build local deste fork. Se a pipeline publicar a imagem, dá para trocar por:
     # image: ghcr.io/module195/torrent-indexer:develop
-    build: .
+    build:
+      context: .
+      args:
+        # Commit mostrado em /sources. Vazio, sai do .git desta pasta.
+        - GIT_SHA=${GIT_SHA:-}
     container_name: torrent-indexer
     restart: unless-stopped
     ports:

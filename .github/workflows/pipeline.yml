@@ -73,6 +73,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
+  # O Dockerfile é o que o docker-compose.yml usa no servidor. A imagem precisa
+  # saber de que commit saiu, sem ajuda do GIT_SHA.
+  dockerfile:
+    name: Build Dockerfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -t torrent-indexer:ci .
+      - name: Check the version in the image
+        run: |
+          got="$(docker run --rm torrent-indexer:ci /app/app -version)"
+          echo "$got"
+          case "$got" in
+            *unknown*) echo "the image does not know its version"; exit 1 ;;
+            "commit $(git rev-parse --short=7 HEAD), built "*) ;;
+            *) echo "want commit $(git rev-parse --short=7 HEAD)"; exit 1 ;;
+          esac
+
   binaries:
     name: Build binaries
     needs: [go, go-lint]

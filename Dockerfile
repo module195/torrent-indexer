@@ -8,7 +8,14 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o app .
+# Commit e data da imagem ("app -version" e o "build" de /sources). O commit
+# sai do .git do contexto; GIT_SHA serve para quando ele não vem junto.
+# buildvcs=false: o Go chamaria o git de novo e pararia o build se ele recusasse.
+ARG GIT_SHA=
+RUN pkg=github.com/module195/torrent-indexer/consts \
+    && sha="$(sh docker/git-sha.sh "$GIT_SHA")" \
+    && CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false \
+        -ldflags="-s -w -X $pkg.gitSha=$sha -X $pkg.buildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o app .
 
 FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 LABEL org.opencontainers.image.source="https://github.com/module195/torrent-indexer"

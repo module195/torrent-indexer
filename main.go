@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"net/http"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	handler "github.com/module195/torrent-indexer/api"
 	"github.com/module195/torrent-indexer/cache"
+	"github.com/module195/torrent-indexer/consts"
 	"github.com/module195/torrent-indexer/logging"
 	"github.com/module195/torrent-indexer/magnet"
 	"github.com/module195/torrent-indexer/monitoring"
@@ -71,6 +73,13 @@ func newHTTPServer(addr string, h http.Handler) *http.Server {
 }
 
 func main() {
+	version := flag.Bool("version", false, "print the commit and the build time, and exit")
+	flag.Parse()
+	if *version {
+		fmt.Println(consts.VersionLine())
+		return
+	}
+
 	redis := cache.NewRedis()
 	searchIndex := meilisearch.NewSearchIndexer(os.Getenv("MEILISEARCH_ADDRESS"), os.Getenv("MEILISEARCH_KEY"), "torrents")
 	if searchIndex.BaseURL != "" {
