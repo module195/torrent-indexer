@@ -14,7 +14,6 @@ import (
 	"github.com/module195/torrent-indexer/logging"
 	"github.com/module195/torrent-indexer/magnet"
 	"github.com/module195/torrent-indexer/schema"
-	goscrape "github.com/module195/torrent-indexer/scrape"
 	"github.com/module195/torrent-indexer/utils"
 )
 
@@ -68,6 +67,7 @@ func (i *Indexer) HandlerStarckFilmesIndexer(w http.ResponseWriter, r *http.Requ
 	if len(links) == 0 {
 		logging.DebugWithRequest(r).Str("url", targetURL).Msg("No links found")
 	}
+	phaseMeterFrom(ctx).listingDone()
 
 	indexedTorrents := utils.ParallelFlatMap(links, func(link string) ([]schema.IndexedTorrent, error) {
 		return getTorrentStarckFilmes(ctx, i, link, baseURL)
@@ -120,7 +120,7 @@ func getTorrentStarckFilmes(ctx context.Context, i *Indexer, link, referer strin
 	imdbLink := i.imdbByTitle(ctx, searchTitle, page.Year, series)
 
 	indexedTorrents := buildEach(starck_filmes.Label, releases, func(_ int, rel starckFilmesRelease) (schema.IndexedTorrent, bool) {
-		peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
+		peer, seed, err := i.scrapePeers(ctx, rel.InfoHash, rel.Trackers)
 		if err != nil {
 			logging.Debug().Err(err).Str("info_hash", rel.InfoHash).Msg("Failed to get leechers and seeders")
 		}

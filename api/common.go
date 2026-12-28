@@ -17,6 +17,7 @@ import (
 	"github.com/module195/torrent-indexer/cache"
 	"github.com/module195/torrent-indexer/logging"
 	"github.com/module195/torrent-indexer/schema"
+	goscrape "github.com/module195/torrent-indexer/scrape"
 	"github.com/module195/torrent-indexer/utils"
 )
 
@@ -57,6 +58,8 @@ func getDocument(ctx context.Context, i *Indexer, link, referer string) (*goquer
 // that change under the same URL (a season page gets one more episode each
 // week). A ttl of 0 keeps the cache's default.
 func getDocumentWithTTL(ctx context.Context, i *Indexer, link, referer string, ttl time.Duration) (*goquery.Document, error) {
+	defer phaseMeterFrom(ctx).time(stepPage)()
+
 	// try to get from redis first
 	docKey := cache.Key(cache.KindDoc, link, link)
 	docCache, err := i.redis.Get(ctx, docKey)
@@ -94,6 +97,12 @@ func getDocumentWithTTL(ctx context.Context, i *Indexer, link, referer string, t
 	}
 
 	return doc, nil
+}
+
+// scrapePeers asks the trackers for the leechers and seeders of a torrent.
+func (i *Indexer) scrapePeers(ctx context.Context, infoHash string, trackers []string) (leech, seed int, err error) {
+	defer phaseMeterFrom(ctx).time(stepPeers)()
+	return goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, infoHash, trackers)
 }
 
 // getListingDocument fetches a page whose content changes often (search

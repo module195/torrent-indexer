@@ -36,7 +36,7 @@ func TestResponseCacheKeyIgnoresUnreadParams(t *testing.T) {
 // The handler must see the same query the key was computed from, so a cached
 // response never answers a request it was not built for.
 func TestResponseCacheWrapPassesCanonicalQuery(t *testing.T) {
-	rc, _ := newTestResponseCache(t)
+	rc := newTestResponseCache()
 	var seen string
 	h := rc.Wrap("caracterizacao-s03", func(w http.ResponseWriter, r *http.Request) {
 		seen = r.URL.RawQuery

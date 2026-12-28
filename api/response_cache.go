@@ -32,19 +32,20 @@ const detachedRunTimeout = 2 * time.Minute
 // cached body is only ever replayed for a request with exactly the same
 // parameters: the output is byte-for-byte what the handler would produce.
 type ResponseCache struct {
-	redis   *cache.Redis
+	store   valueStore // nil: only coalesces
 	indexer *Indexer
 	ttl     time.Duration
 	sf      singleflight.Group
 }
 
 func NewResponseCache(i *Indexer, ttl time.Duration) *ResponseCache {
-	return &ResponseCache{redis: i.redis, indexer: i, ttl: ttl}
+	return &ResponseCache{store: i.store, indexer: i, ttl: ttl}
 }
 
 type capturedResponse struct {
 	status      int
 	contentType string
+	timing      string // Server-Timing (see phaseMeter)
 	body        []byte
 }
 
@@ -185,10 +186,10 @@ func responseCacheKey(label string, q url.Values) string {
 // cache is off for the indexer or Redis fails.
 func (rc *ResponseCache) Cached(ctx context.Context, label string, q url.Values) bool {
 	// same "0 = off" as ttlFor, without its log line on a bad value
-	if rc == nil || os.Getenv(ttlEnvName(label)) == "0" {
+	if rc == nil || rc.store == nil || os.Getenv(ttlEnvName(label)) == "0" {
 		return false
 	}
-	ok, err := rc.redis.Exists(ctx, responseCacheKey(label, q))
+	ok, err := rc.store.Exists(ctx, responseCacheKey(label, q))
 	return err == nil && ok
 }
 
@@ -206,7 +207,8 @@ func MultiCacheProbe(rc *ResponseCache, i *Indexer) func(ctx context.Context, in
 
 // Wrap returns next with response caching/coalescing for the given indexer.
 // A nil receiver (feature disabled), or a per-indexer TTL of 0, only adds
-// "X-Cache: BYPASS"; the body is whatever next writes.
+// "X-Cache: BYPASS"; the body is whatever next writes. A MISS also says where
+// the run spent its time, in Server-Timing (see phaseMeter).
 func (rc *ResponseCache) Wrap(label string, next http.HandlerFunc) http.HandlerFunc {
 	if rc == nil {
 		return WithXCacheBypass(next)
@@ -233,7 +235,7 @@ func (rc *ResponseCache) Wrap(label string, next http.HandlerFunc) http.HandlerF
 
 		if fresh {
 			rc.indexer.metrics.CacheMisses.WithLabelValues("indexer_response_bypass").Inc()
-		} else if body, err := rc.redis.Get(r.Context(), key); err == nil && len(body) > 0 {
+		} else if body := rc.stored(r.Context(), key); len(body) > 0 {
 			rc.indexer.metrics.CacheHits.WithLabelValues("indexer_response").Inc()
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("X-Cache", "HIT")
@@ -255,14 +257,16 @@ func (rc *ResponseCache) Wrap(label string, next http.HandlerFunc) http.HandlerF
 			}()
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), detachedRunTimeout)
 			defer cancel()
+			ctx, meter := withPhaseMeter(ctx)
 			bw := &bufferedWriter{header: http.Header{}}
 			next(bw, r.Clone(ctx))
+			timing := meter.serverTiming()
 			if bw.status == 0 {
 				bw.status = http.StatusOK
 			}
-			res := capturedResponse{status: bw.status, contentType: bw.header.Get("Content-Type"), body: bw.buf.Bytes()}
-			if ttl, ok := responseCacheTTL(res, ttl); ok {
-				if err := rc.redis.SetWithExpiration(ctx, key, res.body, ttl); err != nil {
+			res := capturedResponse{status: bw.status, contentType: bw.header.Get("Content-Type"), timing: timing, body: bw.buf.Bytes()}
+			if ttl, ok := responseCacheTTL(res, ttl); ok && rc.store != nil {
+				if err := rc.store.SetWithExpiration(ctx, key, res.body, ttl); err != nil {
 					logging.Error().Err(err).Str("indexer", label).Msg("Failed to cache indexer response")
 				}
 			}
@@ -279,6 +283,9 @@ func (rc *ResponseCache) Wrap(label string, next http.HandlerFunc) http.HandlerF
 				w.Header().Set("X-Cache", "SHARED")
 			} else {
 				w.Header().Set("X-Cache", "MISS")
+				if res.timing != "" {
+					w.Header().Set("Server-Timing", res.timing)
+				}
 			}
 			w.WriteHeader(res.status)
 			_, _ = w.Write(res.body)
@@ -286,6 +293,18 @@ func (rc *ResponseCache) Wrap(label string, next http.HandlerFunc) http.HandlerF
 			// client went away; the shared run keeps going for other waiters
 		}
 	}
+}
+
+// stored returns the cached body of key, nil when there is none.
+func (rc *ResponseCache) stored(ctx context.Context, key string) []byte {
+	if rc.store == nil {
+		return nil
+	}
+	body, err := rc.store.Get(ctx, key)
+	if err != nil {
+		return nil
+	}
+	return body
 }
 
 // emptyResultTTL caps how long a response with no results is cached.
