@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/PuerkitoBio/goquery"
 	"golang.org/x/sync/singleflight"
@@ -199,6 +201,12 @@ func (i *Indexer) fetchTorrentFilmesHDs(ctx context.Context, q, page string) (Re
 	}
 
 	links := extractTorrentFilmesHDsLinks(doc)
+	if isNumericQuery(q) && len(links) > 0 {
+		links = numericTitleLinks(doc, links, q)
+		if len(links) == 0 {
+			return Response{Results: []schema.IndexedTorrent{}, Count: 0}, nil
+		}
+	}
 
 	// Fallback: se não achou nada e é uma busca, tenta queries simplificadas
 	if len(links) == 0 && q != "" && page == "1" {
@@ -284,6 +292,44 @@ func extractTorrentFilmesHDsLinks(doc *goquery.Document) []string {
 	})
 
 	return links
+}
+
+// isNumericQuery diz se a busca é só número ("300", "1917").
+func isNumericQuery(q string) bool {
+	q = strings.TrimSpace(q)
+	return q != "" && strings.Trim(q, "0123456789") == ""
+}
+
+// tfhdsCardYear é o ano do lançamento no título do card: "(2012)".
+var tfhdsCardYear = regexp.MustCompile(`\(\s*(?:19|20)\d{2}\s*\)`)
+
+// numericTitleLinks fica só com os posts que têm o número no título. A busca do
+// site também acha o número no texto do post ("300 MB"), e abrir uma página
+// inteira de posts alheios de uma vez faz o site responder 429 a todos, inclusive
+// ao certo. Card sem título fica.
+func numericTitleLinks(doc *goquery.Document, links []string, q string) []string {
+	titles := make(map[string]string, len(links))
+	doc.Find("a.film-card-link[href], .item > a[href]").Each(func(_ int, s *goquery.Selection) {
+		title := strings.TrimSpace(s.Find(".film-card-title").First().Text())
+		if title == "" {
+			title = strings.TrimSpace(s.AttrOr("aria-label", s.AttrOr("title", "")))
+		}
+		if href := s.AttrOr("href", ""); titles[href] == "" {
+			titles[href] = title
+		}
+	})
+	number := strings.TrimSpace(q)
+	var kept []string
+	for _, link := range links {
+		title := titles[link]
+		words := strings.FieldsFunc(tfhdsCardYear.ReplaceAllString(title, " "), func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		})
+		if title == "" || slices.Contains(words, number) {
+			kept = append(kept, link)
+		}
+	}
+	return kept
 }
 
 // torrentFilmesHDsPageTitle devolve o título do post sem o sufixo de SEO:

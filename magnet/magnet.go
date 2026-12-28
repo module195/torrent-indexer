@@ -19,15 +19,27 @@ type Magnet struct {
 
 const xtPrefix = "urn:btih:"
 
-const brokenXtPrefix = "urn3abtih:"
+// brokenXtStarts are the starts some posts print when "xt=urn:btih:", percent
+// encoded, loses a "%": "xt=urn%3Abtih:" and "xt%3Durn:btih:".
+var brokenXtStarts = []string{"magnet:?xt=urn3abtih:", "magnet:?xt3durn:btih:"}
 
-// ParseMagnetUri parses Magnet-formatted URIs into a Magnet instance
-func ParseMagnetUri(uri string) (m Magnet, err error) {
-	// Normaliza magnets malformados dos sites BR
+// Repair rewrites the start of a malformed magnet of the BR sites, so any
+// client can open it. The rest of the link stays as the site wrote it.
+func Repair(uri string) string {
 	uri = strings.TrimSpace(uri)
 	uri = strings.ReplaceAll(uri, "magnet:xt=", "magnet:?xt=")
 	uri = strings.ReplaceAll(uri, "magnet:? ", "magnet:?")
-	uri = strings.ReplaceAll(uri, "magnet:?xt=", "magnet:?xt=")
+	for _, start := range brokenXtStarts {
+		if len(uri) >= len(start) && strings.EqualFold(uri[:len(start)], start) {
+			return "magnet:?xt=" + xtPrefix + uri[len(start):]
+		}
+	}
+	return uri
+}
+
+// ParseMagnetUri parses Magnet-formatted URIs into a Magnet instance
+func ParseMagnetUri(uri string) (m Magnet, err error) {
+	uri = Repair(uri)
 
 	u, err := url.Parse(uri)
 	if err != nil {
@@ -40,10 +52,6 @@ func ParseMagnetUri(uri string) (m Magnet, err error) {
 	}
 	q := u.Query()
 	xt := q.Get("xt")
-	// some sites print "urn%3Abtih" with the "%" missing, which arrives here as "urn3Abtih"
-	if strings.HasPrefix(strings.ToLower(xt), brokenXtPrefix) {
-		xt = xtPrefix + xt[len(brokenXtPrefix):]
-	}
 	m.InfoHash, err = parseInfohash(xt)
 	if err != nil {
 		err = fmt.Errorf("error parsing infohash %q: %w", xt, err)
