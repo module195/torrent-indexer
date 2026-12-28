@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -43,10 +42,14 @@ func NewMeilisearchHandler(module *meilisearch.SearchIndexer) *MeilisearchHandle
 	return &MeilisearchHandler{Module: module}
 }
 
+// defaultSearchLimit is the limit of a /search without one, or with an
+// invalid one.
+const defaultSearchLimit = 200
+
 // SearchTorrentHandler handles the searching of torrent items.
 func (h *MeilisearchHandler) SearchTorrentHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		writeJSONError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
 
@@ -58,19 +61,12 @@ func (h *MeilisearchHandler) SearchTorrentHandler(w http.ResponseWriter, r *http
 	// Normalize query (decode URL, clean special chars)
 	query = normalizeQuery(query)
 
-	limitStr := r.URL.Query().Get("limit")
-	limit := 200
-	if limitStr != "" {
-		var err error
-		limit, err = strconv.Atoi(limitStr)
-		if err != nil || limit <= 0 {
-			http.Error(w, "Invalid limit parameter", http.StatusBadRequest)
-			return
-		}
-	}
-
 	ctx := r.Context()
 	params := parseSearchQuery(ctx, r.URL.Query())
+	limit := params.Limit
+	if limit == 0 {
+		limit = defaultSearchLimit
+	}
 
 	// IMDb ID (tt1234567): look it up in the imdb field instead of the titles.
 	// Every hit ties, and Meilisearch returns them oldest first: fetch them
@@ -80,7 +76,7 @@ func (h *MeilisearchHandler) SearchTorrentHandler(w http.ResponseWriter, r *http
 		results, err := h.Module.SearchTorrentByIMDB(ctx, id, meilisearch.MaxSearchHits)
 		if err != nil {
 			logSearchError(ctx, err, id)
-			http.Error(w, "Failed to search torrents", http.StatusInternalServerError)
+			writeJSONError(w, http.StatusInternalServerError, "Failed to search torrents")
 			return
 		}
 		results = filterAndSort(params, filterByIMDBID(results, id))
@@ -91,7 +87,7 @@ func (h *MeilisearchHandler) SearchTorrentHandler(w http.ResponseWriter, r *http
 	results, err := h.Module.SearchTorrent(ctx, query, limit)
 	if err != nil {
 		logSearchError(ctx, err, query)
-		http.Error(w, "Failed to search torrents", http.StatusInternalServerError)
+		writeJSONError(w, http.StatusInternalServerError, "Failed to search torrents")
 		return
 	}
 
@@ -161,7 +157,7 @@ func writeSearchResults(w http.ResponseWriter, results []schema.IndexedTorrent) 
 
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(response); err != nil {
-		http.Error(w, "Failed to encode response", http.StatusInternalServerError)
+		writeJSONError(w, http.StatusInternalServerError, "Failed to encode response")
 	}
 }
 
@@ -293,7 +289,7 @@ func translateToPT(query string) string {
 // HealthHandler provides a health check endpoint for Meilisearch.
 func (h *MeilisearchHandler) HealthHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		writeJSONError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
 
@@ -328,14 +324,14 @@ func (h *MeilisearchHandler) HealthHandler(w http.ResponseWriter, r *http.Reques
 	}
 
 	if err := json.NewEncoder(w).Encode(response); err != nil {
-		http.Error(w, "Failed to encode response", http.StatusInternalServerError)
+		writeJSONError(w, http.StatusInternalServerError, "Failed to encode response")
 	}
 }
 
 // StatsHandler provides detailed statistics about the Meilisearch index.
 func (h *MeilisearchHandler) StatsHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		writeJSONError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
 
@@ -345,10 +341,10 @@ func (h *MeilisearchHandler) StatsHandler(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		logging.Error().Err(err).Msg("Failed to retrieve Meilisearch stats")
 		if !h.Module.IsHealthy() {
-			http.Error(w, "Meilisearch service is unavailable", http.StatusServiceUnavailable)
+			writeJSONError(w, http.StatusServiceUnavailable, "Meilisearch service is unavailable")
 			return
 		}
-		http.Error(w, "Failed to retrieve statistics", http.StatusInternalServerError)
+		writeJSONError(w, http.StatusInternalServerError, "Failed to retrieve statistics")
 		return
 	}
 
@@ -361,7 +357,7 @@ func (h *MeilisearchHandler) StatsHandler(w http.ResponseWriter, r *http.Request
 	}
 
 	if err := json.NewEncoder(w).Encode(response); err != nil {
-		http.Error(w, "Failed to encode response", http.StatusInternalServerError)
+		writeJSONError(w, http.StatusInternalServerError, "Failed to encode response")
 	}
 }
 

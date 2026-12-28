@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -26,7 +27,7 @@ type SearchQuery struct {
 	// Limit, Season and Episode are 0 when absent or invalid.
 	Limit           int
 	Season, Episode int
-	Year            string
+	Year            string   // four digits; "" when absent or invalid
 	IMDb            string   // imdb, reduced to the ID when it has one
 	Quality         string   // lowercase
 	Audio           []string // tags the results carry ("brazilian", "eng")
@@ -57,11 +58,11 @@ func parseSearchQuery(ctx context.Context, params url.Values) *SearchQuery {
 		Limit:         limit,
 		Season:        positiveInt(params.Get("season")),
 		Episode:       positiveInt(params.Get("episode")),
-		Year:          params.Get("year"),
+		Year:          yearFilter(params.Get("year")),
 		IMDb:          imdbFilter(params.Get("imdb")),
 		Quality:       strings.ToLower(strings.TrimSpace(params.Get("quality"))),
 		Audio:         audioFilterTags(params.Get("audio")),
-		SortBy:        params.Get("sortBy"),
+		SortBy:        sortByParam(params.Get("sortBy")),
 		SortDirection: params.Get("sortDirection"),
 	}
 }
@@ -90,6 +91,29 @@ func positiveInt(raw string) int {
 		return 0
 	}
 	return n
+}
+
+// sortByFields are the values torrentComparator knows.
+var sortByFields = []string{
+	"title", "original_title", "year", "date", "seed_count", "seeders", "leech_count", "leechers", "size", "similarity",
+}
+
+// sortByParam drops an unknown field, so the default order applies.
+func sortByParam(raw string) string {
+	if !slices.Contains(sortByFields, raw) {
+		return ""
+	}
+	return raw
+}
+
+// yearFilter keeps a four-digit year. Anything else would match no result, so
+// it is ignored like the other invalid values.
+func yearFilter(raw string) string {
+	v := strings.TrimSpace(raw)
+	if len(v) != 4 || positiveInt(v) == 0 {
+		return ""
+	}
+	return v
 }
 
 // imdbFilter accepts a full IMDb link too, and bare digits (0903747), so the

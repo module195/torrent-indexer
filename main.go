@@ -206,6 +206,7 @@ func main() {
 	indexerRoutes := handler.IndexerRoutes(indexers, respCache, stats)
 
 	indexerMux.HandleFunc("/", handler.HandlerIndex)
+	indexerMux.HandleFunc("/indexers/", handler.HandlerUnknownIndexer)
 	for name, h := range indexerRoutes {
 		indexerMux.HandleFunc("/indexers/"+name, h)
 	}

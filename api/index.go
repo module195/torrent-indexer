@@ -2,7 +2,9 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/module195/torrent-indexer/cache"
@@ -101,6 +103,19 @@ func NewIndexers(
 	return i
 }
 
+// HandlerUnknownIndexer answers /indexers/<name> for a name without a route
+// (a typo, or an indexer that left ActiveIndexers). The catch-all "/" used to
+// answer it with 200 and the root payload, which a client reads as "no
+// results". The bare /indexers/ still gets the root payload.
+func HandlerUnknownIndexer(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(r.URL.Path, "/indexers/")
+	if name == "" {
+		HandlerIndex(w, r)
+		return
+	}
+	writeJSONError(w, http.StatusNotFound, fmt.Sprintf("unknown indexer %q; see indexer_names in /sources", name))
+}
+
 func HandlerIndex(w http.ResponseWriter, r *http.Request) {
 	currentTime := time.Now().Format(time.RFC850)
 
@@ -173,7 +188,7 @@ func HandlerIndex(w http.ResponseWriter, r *http.Request) {
 					Description: "Search for cached torrents across all indexers",
 					QueryParams: map[string]string{
 						"q":              "search query",
-						"limit":          "maximum number of results to return (default: 10)",
+						"limit":          fmt.Sprintf("maximum number of results to return (default: %d)", defaultSearchLimit),
 						"filter_results": commonQueryParams["filter_results"],
 						"min_similarity": commonQueryParams["min_similarity"],
 						"sortBy":         commonQueryParams["sortBy"],
@@ -195,6 +210,6 @@ func HandlerIndex(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
 	}
 }
