@@ -2,15 +2,16 @@ package handler
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/module195/torrent-indexer/cache"
 	"github.com/module195/torrent-indexer/logging"
 	"github.com/module195/torrent-indexer/magnet"
 	"github.com/module195/torrent-indexer/monitoring"
@@ -20,8 +21,24 @@ import (
 )
 
 const (
-	betorDumpLockKey   = "betor-dump:lock"
-	betorDumpBatchSize = 2000
+	// betorDumpFormat is the version of the documents the sync writes. Raise it
+	// when they change: the next sync then sends everything again, and until
+	// it ends /indexers/betor scrapes the site.
+	betorDumpFormat = 2
+	// The lock was "betor-dump:lock" before the record existed. A new key keeps
+	// the lock an older binary left from skipping the first sync.
+	betorDumpLockKey   = "betor-dump:lock:v2"
+	betorDumpRecordKey = "betor-dump:sync"
+	// betorDumpRecordTTL is how long after the last good sync the route still
+	// answers from the index.
+	betorDumpRecordTTL = 7 * 24 * time.Hour
+	// betorDumpFullEvery sends an unchanged dump again: the index may have
+	// been deleted, or a batch accepted and not applied.
+	betorDumpFullEvery = 24 * time.Hour
+	// betorDumpApplyTimeout is how long a sync waits for Meilisearch to index
+	// what it sent (4 s for the whole catalog on a fast machine).
+	betorDumpApplyTimeout = 10 * time.Minute
+	betorDumpBatchSize    = 2000
 	// betorDumpMaxBody caps the downloaded dump. It is above the catalog's
 	// size, and only there so a wrong URL can't fill the memory. The decoder
 	// buffers one whole entry, so a single huge entry costs about twice this
@@ -36,6 +53,11 @@ const (
 	// language list; real entries have one to three short codes.
 	betorDumpMaxLanguages   = 16
 	betorDumpMaxLanguageLen = 32
+	// betorDumpMaxPathLen bounds each file path, maxListedFiles how many an
+	// entry keeps and betorDumpMaxFiles how many the whole dump may have: over
+	// it the sync fails, like over betorDumpMaxItems.
+	betorDumpMaxPathLen = 512
+	betorDumpMaxFiles   = 3_000_000
 	// betorDumpCommonShare is the share of an IMDb ID's torrent names a word
 	// must appear in to count as part of that title.
 	betorDumpCommonShare = 0.2
@@ -53,6 +75,8 @@ type betorDumpItem struct {
 	Size        *float64       `json:"torrent_size"`
 	Seeds       *float64       `json:"torrent_num_seeds"`
 	Peers       *float64       `json:"torrent_num_peers"`
+	Files       betorFiles     `json:"torrent_files"`
+	InsertedAt  string         `json:"inserted_at"`
 }
 
 // betorLanguages is an entry's language list, decoded with a bound: only the
@@ -63,54 +87,82 @@ type betorDumpItem struct {
 type betorLanguages []string
 
 func (l *betorLanguages) UnmarshalJSON(data []byte) error {
-	// data is one JSON value the dump decoder already validated. It is walked
-	// in place: a second json.Decoder over it would copy it again, and every
-	// skipped "" would still be allocated as a token.
+	values, err := decodeJSONStrings(data, "languages", betorDumpMaxLanguages, betorDumpMaxLanguageLen)
+	*l = values
+	return err
+}
+
+// betorFiles is an entry's file list, bounded like betorLanguages. The
+// position of each file is its index in the torrent (checked against 15
+// .torrent files, 27/12), so the list is only ever cut at the end.
+type betorFiles []string
+
+func (f *betorFiles) UnmarshalJSON(data []byte) error {
+	values, err := decodeJSONStrings(data, "torrent_files", maxListedFiles, betorDumpMaxPathLen)
+	*f = values
+	return err
+}
+
+func (f betorFiles) files() []schema.File {
+	if len(f) == 0 {
+		return nil
+	}
+	files := make([]schema.File, len(f))
+	for i, path := range f {
+		files[i].Path = path
+	}
+	return files
+}
+
+// decodeJSONStrings decodes the JSON array of strings (or null) in data,
+// keeping the first maxItems, each cut to maxLen bytes.
+//
+// data is one JSON value the dump decoder already validated. It is walked in
+// place: a second json.Decoder over it would copy it again, and every skipped
+// "" would still be allocated as a token.
+func decodeJSONStrings(data []byte, field string, maxItems, maxLen int) ([]string, error) {
 	i := skipJSONSpace(data, 0)
 	if bytes.HasPrefix(data[i:], []byte("null")) {
-		*l = nil
-		return nil
+		return nil, nil
 	}
 	if i >= len(data) || data[i] != '[' {
-		return fmt.Errorf("languages: expected an array")
+		return nil, fmt.Errorf("%s: expected an array", field)
 	}
-	out := betorLanguages{}
+	out := []string{}
 	i = skipJSONSpace(data, i+1)
 	if i < len(data) && data[i] == ']' {
-		*l = out
-		return nil
+		return out, nil
 	}
 	for {
 		if i >= len(data) || data[i] != '"' {
-			return fmt.Errorf("languages: expected strings")
+			return nil, fmt.Errorf("%s: expected strings", field)
 		}
 		end := endOfJSONString(data, i)
 		if end < 0 {
-			return fmt.Errorf("languages: unterminated string")
+			return nil, fmt.Errorf("%s: unterminated string", field)
 		}
-		if len(out) < betorDumpMaxLanguages {
+		if len(out) < maxItems {
 			var s string
 			if err := json.Unmarshal(data[i:end], &s); err != nil {
-				return fmt.Errorf("languages: %w", err)
+				return nil, fmt.Errorf("%s: %w", field, err)
 			}
-			if len(s) > betorDumpMaxLanguageLen {
-				s = s[:betorDumpMaxLanguageLen]
+			if len(s) > maxLen {
+				s = strings.ToValidUTF8(s[:maxLen], "")
 			}
 			// a copy, so the kept value does not pin a long string
 			out = append(out, strings.Clone(s))
 		}
 		i = skipJSONSpace(data, end)
 		if i >= len(data) {
-			return fmt.Errorf("languages: unterminated array")
+			return nil, fmt.Errorf("%s: unterminated array", field)
 		}
 		switch data[i] {
 		case ',':
 			i = skipJSONSpace(data, i+1)
 		case ']':
-			*l = out
-			return nil
+			return out, nil
 		default:
-			return fmt.Errorf("languages: expected , or ]")
+			return nil, fmt.Errorf("%s: expected , or ]", field)
 		}
 	}
 }
@@ -151,11 +203,13 @@ type BetorDumpSync struct {
 	URL      string
 	Interval time.Duration
 	Search   *meilisearch.SearchIndexer
-	Redis    *cache.Redis
+	Store    valueStore // optional: lock between replicas and sync record
 	Client   *http.Client
 	Metrics  *monitoring.Metrics // optional
 	// RetryDelays overrides betorDumpRetryDelays (tests).
 	RetryDelays []time.Duration
+	// ApplyTimeout overrides betorDumpApplyTimeout (tests).
+	ApplyTimeout time.Duration
 }
 
 // betorDumpRetryDelays are the waits before retrying a failed sync, one per
@@ -212,12 +266,12 @@ func (s *BetorDumpSync) runLocked(ctx context.Context) (ok bool) {
 	// this sync, not the process
 	defer utils.RecoverAsError(nil, "betor dump sync")
 	locked := false
-	if s.Redis != nil {
+	if s.Store != nil {
 		ttl := s.Interval / 2
 		if ttl < 10*time.Minute {
 			ttl = 10 * time.Minute
 		}
-		got, err := s.Redis.SetNX(ctx, betorDumpLockKey, []byte(time.Now().Format(time.RFC3339)), ttl)
+		got, err := s.Store.SetNX(ctx, betorDumpLockKey, []byte(time.Now().Format(time.RFC3339)), ttl)
 		if err == nil && !got {
 			logging.Info().Msg("Betor dump sync skipped: another replica ran it recently")
 			return true
@@ -229,7 +283,7 @@ func (s *BetorDumpSync) runLocked(ctx context.Context) (ok bool) {
 	if err != nil {
 		logging.Error().Err(err).Int("documents", n).Msg("Betor dump sync failed")
 		if locked {
-			if derr := s.Redis.Del(context.WithoutCancel(ctx), betorDumpLockKey); derr != nil {
+			if derr := s.Store.Del(context.WithoutCancel(ctx), betorDumpLockKey); derr != nil {
 				logging.Warn().Err(derr).Msg("Failed to release the betor dump lock")
 			}
 		}
@@ -242,52 +296,178 @@ func (s *BetorDumpSync) runLocked(ctx context.Context) (ok bool) {
 	return true
 }
 
+// betorDumpRecord is what the store remembers of the syncs.
+type betorDumpRecord struct {
+	// Format is the betorDumpFormat of the documents of the last full sync.
+	Format int `json:"format"`
+	// FullAt is when the whole dump was last sent to Meilisearch; SuccessAt
+	// also counts the syncs that found the file unchanged.
+	FullAt    time.Time `json:"full_at"`
+	SuccessAt time.Time `json:"success_at"`
+	Items     int       `json:"items"` // entries of the dump
+	ETag      string    `json:"etag"`
+}
+
+// readBetorDumpRecord returns nil when there is no record (or no store).
+func readBetorDumpRecord(ctx context.Context, store valueStore) *betorDumpRecord {
+	if store == nil {
+		return nil
+	}
+	raw, err := store.Get(ctx, betorDumpRecordKey)
+	if err != nil {
+		return nil
+	}
+	var rec betorDumpRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		logging.Warn().Err(err).Msg("Ignoring an invalid betor dump record")
+		return nil
+	}
+	return &rec
+}
+
+// indexed reports whether Meilisearch holds the whole catalog in the format
+// this version reads.
+func (r *betorDumpRecord) indexed() bool {
+	return r != nil && r.Format == betorDumpFormat && !r.FullAt.IsZero()
+}
+
 // Run downloads the dump, converts it and upserts it in batches. It returns
-// how many documents were sent.
+// how many documents were sent: 0 when the file did not change since a recent
+// full sync, which is then left alone. A full sync is recorded only after
+// Meilisearch indexed every batch: until then /indexers/betor would read an
+// incomplete catalog.
 func (s *BetorDumpSync) Run(ctx context.Context) (int, error) {
-	items, err := s.fetch(ctx)
+	rec := readBetorDumpRecord(ctx, s.Store)
+	etag := ""
+	if rec.indexed() && time.Since(rec.FullAt) < betorDumpFullEvery {
+		etag = rec.ETag
+	}
+	dump, err := s.fetch(ctx, etag)
 	if err != nil {
 		return 0, err
 	}
-	docs := betorDumpDocuments(items)
+	if dump.unchanged {
+		rec.SuccessAt = time.Now().UTC()
+		s.saveRecord(ctx, rec)
+		return 0, nil
+	}
+	docs := betorDumpDocuments(dump.items)
 	sent := 0
+	var tasks []int64
 	for start := 0; start < len(docs); start += betorDumpBatchSize {
-		end := min(start+betorDumpBatchSize, len(docs))
-		if err := s.Search.UpsertDocuments(docs[start:end]); err != nil {
+		batch := docs[start:min(start+betorDumpBatchSize, len(docs))]
+		if err := s.keepSiteIMDb(ctx, batch); err != nil {
 			return sent, err
 		}
-		sent = end
+		task, err := s.Search.UpsertDocuments(batch)
+		if err != nil {
+			return sent, err
+		}
+		tasks = append(tasks, task)
+		sent += len(batch)
 	}
+	waitCtx, cancel := context.WithTimeout(ctx, cmp.Or(s.ApplyTimeout, betorDumpApplyTimeout))
+	defer cancel()
+	if err := s.Search.WaitTasks(waitCtx, tasks); err != nil {
+		return sent, fmt.Errorf("index documents: %w", err)
+	}
+	now := time.Now().UTC()
+	s.saveRecord(ctx, &betorDumpRecord{Format: betorDumpFormat, FullAt: now, SuccessAt: now, Items: len(dump.items), ETag: dump.etag})
 	return sent, nil
 }
 
-func (s *BetorDumpSync) fetch(ctx context.Context) ([]betorDumpItem, error) {
+func (s *BetorDumpSync) saveRecord(ctx context.Context, rec *betorDumpRecord) {
+	if s.Store == nil {
+		return
+	}
+	raw, err := json.Marshal(rec)
+	if err == nil {
+		err = s.Store.SetWithExpiration(ctx, betorDumpRecordKey, raw, betorDumpRecordTTL)
+	}
+	if err != nil {
+		logging.Warn().Err(err).Msg("Failed to save the betor dump record")
+	}
+}
+
+// keepSiteIMDb takes the IMDb out of the documents whose stored copy got its
+// own from a scraper (imdb_src "site"): the dump tags part of the new seasons
+// with a wrong ID, and would put it back on every sync.
+func (s *BetorDumpSync) keepSiteIMDb(ctx context.Context, docs []map[string]any) error {
+	ids := make([]string, len(docs))
+	for i, doc := range docs {
+		ids[i], _ = doc["id"].(string)
+	}
+	var stored []struct {
+		ID      string `json:"id"`
+		IMDbSrc string `json:"imdb_src"`
+	}
+	err := s.Search.FetchDocuments(ctx, ids, []string{"id", "imdb_src"}, &stored)
+	if errors.Is(err, meilisearch.ErrIndexNotFound) {
+		return nil // the first upsert creates it
+	}
+	if err != nil {
+		return fmt.Errorf("read stored documents: %w", err)
+	}
+	fromSite := make(map[string]bool, len(stored))
+	for _, d := range stored {
+		fromSite[d.ID] = d.IMDbSrc == imdbSourceSite
+	}
+	for i, doc := range docs {
+		if fromSite[ids[i]] {
+			delete(doc, "imdb")
+			delete(doc, "imdb_id")
+			delete(doc, "imdb_src")
+		}
+	}
+	return nil
+}
+
+// betorDumpFile is one answer of the dump URL.
+type betorDumpFile struct {
+	items     []betorDumpItem
+	etag      string
+	unchanged bool // 304: still the file the caller knows
+}
+
+// fetch downloads the dump, unless it is still the one etag names ("" always
+// downloads).
+func (s *BetorDumpSync) fetch(ctx context.Context, etag string) (betorDumpFile, error) {
 	client := s.Client
 	if client == nil {
 		client = &http.Client{Timeout: 5 * time.Minute}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL, nil)
 	if err != nil {
-		return nil, err
+		return betorDumpFile{}, err
+	}
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("download dump: %w", err)
+		return betorDumpFile{}, fmt.Errorf("download dump: %w", err)
 	}
 	defer resp.Body.Close()
+	if etag != "" && resp.StatusCode == http.StatusNotModified {
+		return betorDumpFile{unchanged: true}, nil
+	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download dump: status %d", resp.StatusCode)
+		return betorDumpFile{}, fmt.Errorf("download dump: status %d", resp.StatusCode)
 	}
 	// external response: bounded like every other one (security audit 28/10)
 	body := http.MaxBytesReader(nil, resp.Body, betorDumpMaxBody)
-	return decodeBetorDump(body, betorDumpMaxItems)
+	items, err := decodeBetorDump(body, betorDumpMaxItems, betorDumpMaxFiles)
+	if err != nil {
+		return betorDumpFile{}, err
+	}
+	return betorDumpFile{items: items, etag: resp.Header.Get("ETag")}, nil
 }
 
 // decodeBetorDump streams the dump's JSON array one entry at a time. Entries
 // with no magnet are dropped (betorDumpTorrent would skip them anyway), and
-// more than maxItems useful entries fails the decode instead of growing the
-// slice without bound.
-func decodeBetorDump(r io.Reader, maxItems int) ([]betorDumpItem, error) {
+// more than maxItems useful entries, or maxFiles files in them, fails the
+// decode instead of growing without bound.
+func decodeBetorDump(r io.Reader, maxItems, maxFiles int) ([]betorDumpItem, error) {
 	dec := json.NewDecoder(r)
 	tok, err := dec.Token()
 	if err != nil {
@@ -297,6 +477,7 @@ func decodeBetorDump(r io.Reader, maxItems int) ([]betorDumpItem, error) {
 		return nil, fmt.Errorf("decode dump: expected a JSON array")
 	}
 	var items []betorDumpItem
+	files := 0
 	for dec.More() {
 		var it betorDumpItem
 		if err := dec.Decode(&it); err != nil {
@@ -307,6 +488,9 @@ func decodeBetorDump(r io.Reader, maxItems int) ([]betorDumpItem, error) {
 		}
 		if len(items) >= maxItems {
 			return nil, fmt.Errorf("decode dump: more than %d items", maxItems)
+		}
+		if files += len(it.Files); files > maxFiles {
+			return nil, fmt.Errorf("decode dump: more than %d files", maxFiles)
 		}
 		items = append(items, it)
 	}
@@ -327,7 +511,8 @@ func betorDumpDocuments(items []betorDumpItem) []map[string]any {
 		if !ok {
 			continue
 		}
-		doc := compactTorrentDocument(t)
+		doc := compactTorrentDocument(t, imdbSourceBetor)
+		doc["betor_dump"] = true
 		if i, seen := pos[t.InfoHash]; seen {
 			docs[i] = doc
 			continue
@@ -392,6 +577,8 @@ func betorDumpTorrent(it betorDumpItem, common map[string]map[string]bool) (sche
 		SeedCount:     floatToInt(it.Seeds),
 		LeechCount:    floatToInt(it.Peers),
 		Indexer:       betor.Label,
+		Files:         it.Files.files(),
+		Date:          parseBetorDate(it.InsertedAt),
 	}
 	if t.MagnetLink == "" {
 		t.MagnetLink = "magnet:?xt=" + it.MagnetXT
@@ -406,10 +593,26 @@ func floatToInt(f *float64) int {
 	return int(*f)
 }
 
+// Values of a document's imdb_src. The dump leaves the IMDb of a "site"
+// document alone (see keepSiteIMDb).
+const (
+	imdbSourceSite  = "site"  // a scraper: page link, title lookup, query or merge
+	imdbSourceBetor = "betor" // the betor catalog, from the dump or its pages
+)
+
+// imdbSourceOf is the imdb_src of what the indexer with this label scraped.
+func imdbSourceOf(label string) string {
+	if label == betor.Label {
+		return imdbSourceBetor
+	}
+	return imdbSourceSite
+}
+
 // compactTorrentDocument turns a torrent into a Meilisearch document without
 // empty fields, so an upsert does not wipe what a scraper stored for the same
-// hash (date, files, year...).
-func compactTorrentDocument(t schema.IndexedTorrent) map[string]any {
+// hash (date, files, year...). imdbSource says who gave the IMDb link and goes
+// with it, as imdb_src.
+func compactTorrentDocument(t schema.IndexedTorrent, imdbSource string) map[string]any {
 	doc := map[string]any{
 		"id":          t.InfoHash,
 		"info_hash":   t.InfoHash,
@@ -426,6 +629,9 @@ func compactTorrentDocument(t schema.IndexedTorrent) map[string]any {
 	set("details", t.Details)
 	set("year", t.Year)
 	set("imdb", t.IMDB)
+	if t.IMDB != "" {
+		doc["imdb_src"] = imdbSource
+	}
 	set("magnet_link", t.MagnetLink)
 	set("size", t.Size)
 	set("indexer", t.Indexer)

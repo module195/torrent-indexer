@@ -21,6 +21,8 @@ var betor = IndexerMeta{
 	Label:     "betor",
 	URL:       utils.GetIndexerURLFromEnv("INDEXER_BETOR_URL", "https://catalogo.betor.top/"),
 	SearchURL: "/search/?q=",
+
+	EmptyResults: "main h1:contains('Nada por aqui')",
 }
 
 func (i *Indexer) HandlerBetorIndexer(w http.ResponseWriter, r *http.Request) {
@@ -38,7 +40,16 @@ func (i *Indexer) HandlerBetorIndexer(w http.ResponseWriter, r *http.Request) {
 
 	imdbID, isIMDb := IMDbIDFromQuery(q)
 
+	if isIMDb && i.config.BetorDump {
+		if torrents, ok := i.betorFromIndex(ctx, imdbID); ok {
+			// they came from the index: no point in sending them back
+			i.writeIndexedResults(w, r, metadata.Label, torrents)
+			return
+		}
+	}
+
 	if isIMDb {
+		page = "" // an IMDb page has no pagination
 		// Página dedicada por IMDb (mais estável e precisa)
 		targetURL = base + "/imdb/" + imdbID + "/"
 	} else if page != "" && page != "1" {
@@ -89,13 +100,14 @@ func (i *Indexer) HandlerBetorIndexer(w http.ResponseWriter, r *http.Request) {
 	}
 	expectedNorm := normalizeWords(expectedTitle)
 
-	// non-nil so an empty result encodes as [] rather than null
-	indexedTorrents := make([]schema.IndexedTorrent, 0, len(items))
+	var indexedTorrents []schema.IndexedTorrent
+	withMagnet := 0
 	for _, item := range items {
 		ixt, err := parseBetorItem(ctx, i, item)
 		if err != nil || ixt.InfoHash == "" {
 			continue
 		}
+		withMagnet++
 
 		// Relevance filter: discard results that don't reasonably match the page title
 		// This removes polluted entries (Supergirl, O Diabo Veste Prada 2, etc.)
@@ -107,7 +119,73 @@ func (i *Indexer) HandlerBetorIndexer(w http.ResponseWriter, r *http.Request) {
 		indexedTorrents = append(indexedTorrents, ixt)
 	}
 
+	// the counts before the relevance filter: a page whose items were all
+	// filtered out was read fine
+	if err := checkListing(ctx, metadata, page, doc, len(items), withMagnet); err != nil {
+		i.writeIndexerError(w, metadata.Label, err)
+		return
+	}
+
 	i.writeIndexerResults(w, r, metadata.Label, indexedTorrents)
+}
+
+const (
+	// betorIndexMaxResults is the most releases one IMDb ID answers with.
+	betorIndexMaxResults = 500
+	// betorIndexTimeout leaves time to scrape the site when Meilisearch hangs.
+	betorIndexTimeout = 2 * time.Second
+)
+
+// betorFromIndex returns what the dump sync stored for an IMDb ID, newest
+// first. ok is false when the index can't answer for the catalog (no full
+// sync yet, or the search failed): the caller then scrapes the site.
+func (i *Indexer) betorFromIndex(ctx context.Context, imdbID string) (torrents []schema.IndexedTorrent, ok bool) {
+	if i.search == nil || !readBetorDumpRecord(ctx, i.store).indexed() {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, betorIndexTimeout)
+	defer cancel()
+	torrents, err := i.search.SearchBetorDump(ctx, imdbID, betorIndexMaxResults)
+	if err != nil {
+		logging.Warn().Err(err).Str("imdb", imdbID).Msg("Betor search in Meilisearch failed; scraping the site")
+		return nil, false
+	}
+	for k := range torrents {
+		// a label the index keeps; the scraped answer doesn't have it
+		torrents[k].Indexer = ""
+	}
+	return torrents, true
+}
+
+// BetorDumpStatus is the "dump" of betor in /sources?v=2.
+type BetorDumpStatus struct {
+	LastSuccessAt string `json:"last_success_at"` // RFC 3339, UTC
+	Items         int    `json:"items"`           // entries of the dump
+}
+
+// betorDumpStatusTimeout caps the wait for the record in /sources?v=2, which
+// guindex reads with a 1.5 s timeout.
+const betorDumpStatusTimeout = 200 * time.Millisecond
+
+// BetorDumpStatus returns nil when the dump is off, never synced, or its
+// record can't be read in betorDumpStatusTimeout.
+func (i *Indexer) BetorDumpStatus(ctx context.Context) *BetorDumpStatus {
+	if !i.config.BetorDump {
+		return nil
+	}
+	// go-redis doesn't stop at a context deadline by default, so the wait is
+	// cut here
+	found := make(chan *betorDumpRecord, 1)
+	go func() { found <- readBetorDumpRecord(context.WithoutCancel(ctx), i.store) }()
+	select {
+	case rec := <-found:
+		if rec == nil {
+			return nil
+		}
+		return &BetorDumpStatus{LastSuccessAt: rec.SuccessAt.UTC().Format(time.RFC3339), Items: rec.Items}
+	case <-time.After(betorDumpStatusTimeout):
+		return nil
+	}
 }
 
 func parseBetorItem(ctx context.Context, i *Indexer, item *goquery.Selection) (schema.IndexedTorrent, error) {
@@ -168,21 +246,6 @@ func parseBetorItem(ctx context.Context, i *Indexer, item *goquery.Selection) (s
 		imdbLink = "https://www.imdb.com/title/" + imdbID + "/"
 	}
 
-	var date time.Time
-	if insertedAt != "" {
-		// Try common formats
-		for _, layout := range []string{
-			"2006-01-02 15:04:05.999999",
-			"2006-01-02 15:04:05",
-			"2006-01-02T15:04:05",
-		} {
-			if t, err := time.Parse(layout, insertedAt); err == nil {
-				date = t
-				break
-			}
-		}
-	}
-
 	// Prefer data attributes; fallback to scrape if empty
 	seedCount := seeds
 	peerCount := peers
@@ -200,7 +263,7 @@ func parseBetorItem(ctx context.Context, i *Indexer, item *goquery.Selection) (s
 		IMDB:          imdbLink,
 		Audio:         audio,
 		MagnetLink:    magnetURI,
-		Date:          date,
+		Date:          parseBetorDate(insertedAt),
 		InfoHash:      infoHash,
 		Trackers:      mag.Trackers,
 		LeechCount:    peerCount,
@@ -209,6 +272,21 @@ func parseBetorItem(ctx context.Context, i *Indexer, item *goquery.Selection) (s
 	}
 
 	return ixt, nil
+}
+
+// parseBetorDate reads an inserted_at of the catalog; the zero time when it is
+// in no known format.
+func parseBetorDate(s string) time.Time {
+	for _, layout := range []string{
+		"2006-01-02 15:04:05.999999",
+		"2006-01-02 15:04:05",
+		"2006-01-02T15:04:05",
+	} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
 }
 
 func parseBetorLanguages(languages string) []schema.Audio {

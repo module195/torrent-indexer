@@ -33,6 +33,9 @@ var torrentFilmesHDs = IndexerMeta{
 	PostsWithoutMagnet: true,
 }
 
+// torrentFilmesHDsPeers busca os seeders; variável para os testes não saírem à rede.
+var torrentFilmesHDsPeers = goscrape.GetLeechsAndSeeds
+
 // singleflight para coalescer requests idênticos concorrentes
 var tfhdsSF singleflight.Group
 
@@ -151,6 +154,7 @@ func (i *Indexer) HandlerTorrentFilmesHDsIndexer(w http.ResponseWriter, r *http.
 	// (ou quem só esperou o singleflight) não reenvia ao Meilisearch o que
 	// quem fez o scrape já enviou.
 	query := parseSearchQuery(ctx, r.URL.Query())
+	query.indexer = torrentFilmesHDs.Label
 	query.skipIndexing = !fetchedHere
 	if fetchedHere {
 		i.countEmpty(torrentFilmesHDs.Label, len(resp.Results))
@@ -413,7 +417,7 @@ func getTorrentsTorrentFilmesHDs(ctx context.Context, i *Indexer, link string) (
 			return schema.IndexedTorrent{}, false
 		}
 
-		peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, rel.infoHash, rel.trackers)
+		peer, seed, err := torrentFilmesHDsPeers(ctx, i.redis, i.metrics, rel.infoHash, rel.trackers)
 		if err != nil {
 			peer, seed = 0, 0
 		}

@@ -24,6 +24,7 @@ func Test_checkListing_emptySearchPages(t *testing.T) {
 		"torrent_dos_filmes": torrent_dos_filmes,
 		"torrentfilmeshds":   torrentFilmesHDs,
 		"baixarapido":        baixarapido,
+		"betor":              betor,
 	}
 	other := loadFixtureDoc(t, "bludv2", "busca-homem.html")
 	for dir, meta := range metas {

@@ -50,8 +50,21 @@ func (i *Indexer) countEmpty(label string, listed int) {
 // response cache reads it to tell "everything filtered out" from "the page
 // listed nothing" (see responseCacheTTL).
 func (i *Indexer) writeIndexerResults(w http.ResponseWriter, r *http.Request, label string, scraped []schema.IndexedTorrent) {
-	i.countEmpty(label, len(scraped))
-	results := i.postProcess(parseSearchQuery(r.Context(), r.URL.Query()), scraped)
+	i.writeResults(w, r, label, scraped, false)
+}
+
+// writeIndexedResults is writeIndexerResults for torrents read from
+// Meilisearch: they are not sent back to it.
+func (i *Indexer) writeIndexedResults(w http.ResponseWriter, r *http.Request, label string, stored []schema.IndexedTorrent) {
+	i.writeResults(w, r, label, stored, true)
+}
+
+func (i *Indexer) writeResults(w http.ResponseWriter, r *http.Request, label string, found []schema.IndexedTorrent, skipIndexing bool) {
+	i.countEmpty(label, len(found))
+	query := parseSearchQuery(r.Context(), r.URL.Query())
+	query.indexer = label
+	query.skipIndexing = skipIndexing
+	results := i.postProcess(query, found)
 	if results == nil {
 		results = []schema.IndexedTorrent{}
 	}
@@ -59,7 +72,7 @@ func (i *Indexer) writeIndexerResults(w http.ResponseWriter, r *http.Request, la
 	if err := json.NewEncoder(w).Encode(Response{
 		Results:      results,
 		Count:        len(results),
-		IndexedCount: len(scraped),
+		IndexedCount: len(found),
 	}); err != nil {
 		logging.ErrorWithRequest(r).Err(err).Msg("Failed to encode response")
 	}

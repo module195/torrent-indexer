@@ -9,12 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/module195/torrent-indexer/cache"
 	meilisearch "github.com/module195/torrent-indexer/search"
 )
 
 // A sync that fails (Meilisearch still starting) is retried after a short
-// wait instead of the next interval (8 h by default).
+// wait instead of the next interval.
 func TestBetorDumpSyncRetriesAfterFailure(t *testing.T) {
 	var fetches atomic.Int32
 	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -42,21 +41,16 @@ func TestBetorDumpSyncRetriesAfterFailure(t *testing.T) {
 }
 
 // The lock of a failed sync is released, so a restart or a retry is not
-// skipped for the lock's 4-hour TTL.
+// skipped for the lock's whole TTL.
 func TestBetorDumpFailedSyncReleasesLock(t *testing.T) {
-	if !redisReachable() {
-		t.Skip("no Redis")
-	}
-	r := cache.NewRedis()
+	r := newMemStore()
 	ctx := context.Background()
-	_ = r.Del(ctx, betorDumpLockKey)
-	t.Cleanup(func() { _ = r.Del(context.Background(), betorDumpLockKey) })
 
 	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer src.Close()
-	s := &BetorDumpSync{URL: src.URL, Interval: 8 * time.Hour, Search: meilisearch.NewSearchIndexer("http://127.0.0.1:1", "", "torrents"), Redis: r}
+	s := &BetorDumpSync{URL: src.URL, Interval: 8 * time.Hour, Search: meilisearch.NewSearchIndexer("http://127.0.0.1:1", "", "torrents"), Store: r}
 	if s.runLocked(ctx) {
 		t.Fatal("runLocked reported success for a failed sync")
 	}

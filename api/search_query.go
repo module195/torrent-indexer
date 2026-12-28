@@ -36,6 +36,9 @@ type SearchQuery struct {
 	// skipIndexing keeps the torrents out of Meilisearch: a replay of a
 	// cached result was already sent when it was scraped.
 	skipIndexing bool
+	// indexer is the label of the indexer that scraped the torrents; "" when
+	// they are not from one.
+	indexer string
 }
 
 // parseSearchQuery reads params. ctx bounds the lookups the post-processors
