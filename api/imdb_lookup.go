@@ -97,6 +97,8 @@ type imdbTitleLookup func(ctx context.Context, title, year string, series bool) 
 // Só aceita título igual e ano compatível: na dúvida devolve "", porque um ID
 // errado faz o guindex descartar o torrent, e vazio não.
 func (i *Indexer) imdbByTitle(ctx context.Context, title, year string, series bool) string {
+	defer phaseMeterFrom(ctx).time(stepIMDb)()
+
 	title = strings.Join(strings.Fields(title), " ")
 	year = reYearWord.FindString(year)
 	if normalizeWords(title) == "" || (!series && year == "") {

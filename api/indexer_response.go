@@ -50,11 +50,13 @@ func (i *Indexer) countEmpty(label string, listed int) {
 // response cache reads it to tell "everything filtered out" from "the page
 // listed nothing" (see responseCacheTTL).
 func (i *Indexer) writeIndexerResults(w http.ResponseWriter, r *http.Request, label string, scraped []schema.IndexedTorrent) {
+	phaseMeterFrom(r.Context()).pagesDone()
 	i.writeResults(w, r, label, scraped, false)
 }
 
 // writeIndexedResults is writeIndexerResults for torrents read from
-// Meilisearch: they are not sent back to it.
+// Meilisearch: they are not sent back to it, and there are no scraping phases
+// to time.
 func (i *Indexer) writeIndexedResults(w http.ResponseWriter, r *http.Request, label string, stored []schema.IndexedTorrent) {
 	i.writeResults(w, r, label, stored, true)
 }

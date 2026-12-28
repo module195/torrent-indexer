@@ -13,7 +13,6 @@ import (
 	"github.com/module195/torrent-indexer/logging"
 	"github.com/module195/torrent-indexer/magnet"
 	"github.com/module195/torrent-indexer/schema"
-	goscrape "github.com/module195/torrent-indexer/scrape"
 	"github.com/module195/torrent-indexer/utils"
 )
 
@@ -75,6 +74,8 @@ func (i *Indexer) HandlerBetorIndexer(w http.ResponseWriter, r *http.Request) {
 		i.writeIndexerError(w, metadata.Label, err)
 		return
 	}
+
+	phaseMeterFrom(ctx).listingDone()
 
 	var items []*goquery.Selection
 	// Prefer data-attribute based items
@@ -250,7 +251,7 @@ func parseBetorItem(ctx context.Context, i *Indexer, item *goquery.Selection) (s
 	seedCount := seeds
 	peerCount := peers
 	if seedCount == 0 && peerCount == 0 {
-		peerCount, seedCount, _ = goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, infoHash, mag.Trackers)
+		peerCount, seedCount, _ = i.scrapePeers(ctx, infoHash, mag.Trackers)
 	}
 
 	processedTitle := appendAudioISO639_2Code(torrentName, audio)

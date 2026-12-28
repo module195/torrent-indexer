@@ -13,7 +13,6 @@ import (
 	"github.com/module195/torrent-indexer/logging"
 	"github.com/module195/torrent-indexer/magnet"
 	"github.com/module195/torrent-indexer/schema"
-	goscrape "github.com/module195/torrent-indexer/scrape"
 	"github.com/module195/torrent-indexer/utils"
 )
 
@@ -75,6 +74,7 @@ func (i *Indexer) HandlerTorrentDosFilmesIndexer(w http.ResponseWriter, r *http.
 	if len(links) == 0 {
 		_ = i.requester.ExpireDocument(ctx, url)
 	}
+	phaseMeterFrom(ctx).listingDone()
 
 	indexedTorrents := utils.ParallelFlatMap(links, func(link string) ([]schema.IndexedTorrent, error) {
 		return getTorrentsTorrentDosFilmes(ctx, i, link, url)
@@ -164,7 +164,7 @@ func getTorrentsTorrentDosFilmes(ctx context.Context, i *Indexer, link, referer 
 		trackers := magnet.Trackers
 		magnetAudio := getAudioFromTitle(releaseTitle, audio)
 
-		peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, infoHash, trackers)
+		peer, seed, err := i.scrapePeers(ctx, infoHash, trackers)
 		if err != nil {
 			logging.Debug().Err(err).Str("info_hash", infoHash).Msg("Failed to get leechers and seeders")
 		}

@@ -5,7 +5,6 @@ package handler
 // iguais, o X-Cache de cada um e o corpo devolvido.
 
 import (
-	"context"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,21 +13,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/module195/torrent-indexer/cache"
 	"github.com/module195/torrent-indexer/monitoring"
 )
 
 var testMetricsOnce = sync.OnceValue(monitoring.NewMetrics)
 
-// newTestResponseCache usa o Redis em REDIS_HOST (localhost por padrão). Sem
-// Redis, toda leitura falha e o cache só coalesce, que é o que os testes de
-// coalescência precisam; os testes de HIT pulam.
-func newTestResponseCache(t *testing.T) (*ResponseCache, bool) {
-	t.Helper()
-	r := cache.NewRedis()
-	ok := redisReachable()
-	i := &Indexer{redis: r, metrics: testMetricsOnce()}
-	return NewResponseCache(i, time.Minute), ok
+// newTestResponseCache guarda as respostas em memória: o CI não tem Redis.
+func newTestResponseCache() *ResponseCache {
+	return NewResponseCache(&Indexer{store: newMemStore(), metrics: testMetricsOnce()}, time.Minute)
 }
 
 func redisReachable() bool {
@@ -56,7 +48,7 @@ func countingHandler(runs *atomic.Int32, release <-chan struct{}) http.HandlerFu
 // Pedidos idênticos simultâneos rodam o handler uma vez. O singleflight marca
 // como compartilhado também quem disparou a execução, então todos saem SHARED.
 func TestResponseCacheCoalescesIdenticalRequests(t *testing.T) {
-	rc, _ := newTestResponseCache(t)
+	rc := newTestResponseCache()
 	var runs atomic.Int32
 	release := make(chan struct{})
 	h := rc.Wrap("caracterizacao", countingHandler(&runs, release))
@@ -98,18 +90,10 @@ func TestResponseCacheCoalescesIdenticalRequests(t *testing.T) {
 
 // A ordem dos parâmetros não muda a chave; parâmetros diferentes mudam.
 func TestResponseCacheKeyCanonicalization(t *testing.T) {
-	rc, ok := newTestResponseCache(t)
-	if !ok {
-		t.Skip("sem Redis em 127.0.0.1:6379")
-	}
+	rc := newTestResponseCache()
 	var runs atomic.Int32
 	h := rc.Wrap("caracterizacao", countingHandler(&runs, nil))
 	tag := time.Now().Format("150405.000000")
-	t.Cleanup(func() {
-		for _, q := range []string{"q=a-" + tag + "&season=1", "q=a-" + tag + "&season=2"} {
-			_ = rc.redis.Del(context.Background(), cache.Key(cache.KindResp, "caracterizacao:"+q, ""))
-		}
-	})
 	do := func(path string) string {
 		rec := httptest.NewRecorder()
 		h(rec, httptest.NewRequest(http.MethodGet, path, nil))

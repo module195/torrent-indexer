@@ -20,7 +20,6 @@ import (
 	"github.com/module195/torrent-indexer/logging"
 	"github.com/module195/torrent-indexer/magnet"
 	"github.com/module195/torrent-indexer/schema"
-	goscrape "github.com/module195/torrent-indexer/scrape"
 	"github.com/module195/torrent-indexer/utils"
 )
 
@@ -260,6 +259,7 @@ func (i *Indexer) HandlerBaixarApidoIndexer(w http.ResponseWriter, r *http.Reque
 		entries = append(entries, fetchMoreBaixarApidoEntries(ctx, i, bq.title, baixarApidoPageTotal(doc))...)
 		entries = dedupBaixarApidoEntries(entries)
 	}
+	phaseMeterFrom(ctx).listingDone()
 
 	// Só a lista vazia: posts abertos sem nenhum magnet não contam como falha
 	// aqui, porque o budget pode acabar antes de o primeiro terminar.
@@ -650,7 +650,7 @@ func scrapeBaixarApidoSeeders(ctx context.Context, i *Indexer, torrents []schema
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			if peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, t.InfoHash, t.Trackers); err == nil {
+			if peer, seed, err := i.scrapePeers(ctx, t.InfoHash, t.Trackers); err == nil {
 				t.SeedCount = seed
 				t.LeechCount = peer
 			}

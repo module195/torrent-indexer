@@ -81,6 +81,7 @@ func (i *Indexer) HandlerRedeTorrentIndexer(w http.ResponseWriter, r *http.Reque
 	if len(links) == 0 {
 		_ = i.requester.ExpireDocument(ctx, targetURL)
 	}
+	phaseMeterFrom(ctx).listingDone()
 
 	sem := make(chan struct{}, redeTorrentPageConcurrency)
 	indexedTorrents := utils.ParallelFlatMap(links, func(link string) ([]schema.IndexedTorrent, error) {
@@ -169,7 +170,9 @@ func getTorrentsRedeTorrent(ctx context.Context, i *Indexer, link, referer strin
 	}
 
 	indexedTorrents := buildEach(rede_torrent.Label, releases, func(_ int, rel redeTorrentRelease) (schema.IndexedTorrent, bool) {
+		done := phaseMeterFrom(ctx).time(stepPeers)
 		peer, seed, err := redeTorrentPeers(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
+		done()
 		if err != nil {
 			peer, seed = 0, 0
 		}

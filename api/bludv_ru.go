@@ -14,7 +14,6 @@ import (
 	"github.com/module195/torrent-indexer/logging"
 	"github.com/module195/torrent-indexer/magnet"
 	"github.com/module195/torrent-indexer/schema"
-	goscrape "github.com/module195/torrent-indexer/scrape"
 	"github.com/module195/torrent-indexer/utils"
 )
 
@@ -102,6 +101,7 @@ func (i *Indexer) HandlerBludvRuIndexer(w http.ResponseWriter, r *http.Request) 
 	if len(links) == 0 {
 		logging.Info().Str("url", targetURL).Msg("No links found")
 	}
+	phaseMeterFrom(ctx).listingDone()
 
 	indexedTorrents := utils.ParallelFlatMap(links, func(link string) ([]schema.IndexedTorrent, error) {
 		return getTorrentsBludvRu(ctx, i, link)
@@ -168,7 +168,7 @@ func getTorrentsBludvRu(ctx context.Context, i *Indexer, link string) ([]schema.
 	}
 
 	indexedTorrents := buildEach(bludvRu.Label, releases, func(_ int, rel bludvRuRelease) (schema.IndexedTorrent, bool) {
-		peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
+		peer, seed, err := i.scrapePeers(ctx, rel.InfoHash, rel.Trackers)
 		if err != nil {
 			peer, seed = 0, 0
 		}

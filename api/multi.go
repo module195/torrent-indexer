@@ -132,12 +132,15 @@ type multiCall struct {
 	Count      int    `json:"count"`
 	DurationMs int64  `json:"duration_ms"`
 	Cache      string `json:"cache,omitempty"` // X-Cache of the sub-call
+	// PhasesMs is where a MISS spent its time (see phaseMeter)
+	PhasesMs map[string]int64 `json:"phases_ms,omitempty"`
 	// skipped: unknown_indexer | imdb_not_supported | text_not_supported |
 	// reserve (its primary is in the request and healthy) | unhealthy (a
 	// primary marked unhealthy, with a reserve answering q in its place);
 	// timeout: not_started when the call was still queued at the deadline;
 	// background: a secondary still running (or not_started) when the
-	// primaries were done, left to fill the response cache
+	// primaries were done, or settle (the only site missing when settle_ms
+	// had passed), left to fill the response cache
 	Reason string `json:"reason,omitempty"`
 }
 
@@ -186,6 +189,7 @@ func (h *MultiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	names := multiIndexerNames(params.Get("indexers"))
 	deadline := multiDeadline(params.Get("deadline_ms"))
+	settle := multiSettle(params.Get("settle_ms"), deadline)
 	// tiers=all calls the reserves too and waits for the secondaries
 	allTiers := params.Get("tiers") == "all"
 
@@ -195,7 +199,7 @@ func (h *MultiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	forward := url.Values{}
 	for k, v := range params {
 		switch k {
-		case "q", "indexers", "deadline_ms", "limit", "tiers":
+		case "q", "indexers", "deadline_ms", "settle_ms", "limit", "tiers":
 			continue
 		}
 		forward[k] = v
@@ -277,7 +281,10 @@ func (h *MultiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// multiConcurrency run at once for this request.
 	running := make([]atomic.Bool, len(jobs))
 	done := make(chan multiResult, len(jobs))
-	go h.dispatch(deadlineCtx, base, jobs, forward, running, done, started, deadline)
+	var settled atomic.Bool
+	// late: the response already gave up on what is still running
+	late := func() bool { return settled.Load() || time.Since(started) > deadline }
+	go h.dispatch(deadlineCtx, base, jobs, forward, running, done, late, deadline)
 
 	background := make(map[int]bool, len(jobs))
 	for _, j := range jobs {
@@ -286,6 +293,16 @@ func (h *MultiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	results := make(map[int][]schema.IndexedTorrent, len(jobs))
 	finished := make(map[int]bool, len(jobs))
 	foregroundLeft := foreground
+	// From settle on, the response goes out as soon as it has a torrent and
+	// only one site is missing: one slow site doesn't hold what the others
+	// found. Checked when settle passes and at each foreground call that ends.
+	var settleTimer <-chan time.Time
+	if settle > 0 {
+		t := time.NewTimer(settle)
+		defer t.Stop()
+		settleTimer = t.C
+	}
+	settling, hasTorrents := false, false
 collect:
 	for foregroundLeft > 0 {
 		select {
@@ -293,10 +310,18 @@ collect:
 			calls[res.idx] = res.call
 			results[res.idx] = res.torrents
 			finished[res.idx] = true
-			if !background[res.idx] {
-				foregroundLeft--
+			hasTorrents = hasTorrents || len(res.torrents) > 0
+			if background[res.idx] {
+				continue
 			}
+			foregroundLeft--
+		case <-settleTimer:
+			settling = true
 		case <-deadlineCtx.Done():
+			break collect
+		}
+		if settling && hasTorrents && foregroundLeft > 0 && oneSiteLeft(jobs, finished) {
+			settled.Store(true)
 			break collect
 		}
 	}
@@ -320,6 +345,14 @@ collect:
 			continue
 		}
 		partial = true
+		if settled.Load() {
+			// like a secondary, it keeps running (or gets queued) for the cache
+			calls[j.idx].State, calls[j.idx].Reason = "background", "settle"
+			if running[i].Load() {
+				calls[j.idx].DurationMs = time.Since(started).Milliseconds()
+			}
+			continue
+		}
 		calls[j.idx].State = "timeout"
 		if running[i].Load() {
 			calls[j.idx].DurationMs = deadline.Milliseconds()
@@ -345,11 +378,27 @@ collect:
 	_ = json.NewEncoder(w).Encode(multiResponse{Results: merged, Count: len(merged), Partial: partial, Calls: calls})
 }
 
+// oneSiteLeft reports whether the foreground jobs not finished yet are all of
+// the same indexer.
+func oneSiteLeft(jobs []multiJob, finished map[int]bool) bool {
+	site := ""
+	for _, j := range jobs {
+		if j.background || finished[j.idx] {
+			continue
+		}
+		if site != "" && j.name != site {
+			return false
+		}
+		site = j.name
+	}
+	return site != ""
+}
+
 // dispatch starts jobs as slots free up. Until the deadline it serves the
 // response; after it, with WarmCache, what is still queued keeps going for up
 // to multiBackgroundWait so its result reaches the response cache.
 func (h *MultiHandler) dispatch(deadlineCtx context.Context, base *http.Request, jobs []multiJob, forward url.Values,
-	running []atomic.Bool, done chan<- multiResult, started time.Time, deadline time.Duration) {
+	running []atomic.Bool, done chan<- multiResult, late func() bool, deadline time.Duration) {
 	var inRequest atomic.Int32
 	pending := make([]int, len(jobs))
 	for i := range pending {
@@ -394,8 +443,8 @@ func (h *MultiHandler) dispatch(deadlineCtx context.Context, base *http.Request,
 					h.limiter.release(j.name)
 				}()
 				res := runMultiCall(base, j, forward)
-				if time.Since(started) > deadline {
-					// The response already went out marking this call as timeout;
+				if late() {
+					// The response already went out without this call;
 					// this is the only place its real duration shows up.
 					logging.Warn().
 						Str("indexer", j.name).
@@ -404,7 +453,7 @@ func (h *MultiHandler) dispatch(deadlineCtx context.Context, base *http.Request,
 						Int("count", res.call.Count).
 						Int64("duration_ms", res.call.DurationMs).
 						Int64("deadline_ms", deadline.Milliseconds()).
-						Msg("multi sub-call finished after deadline")
+						Msg("multi sub-call finished after the response")
 				}
 				done <- res
 			}()
@@ -534,6 +583,7 @@ func runMultiCall(base *http.Request, j multiJob, forward url.Values) multiResul
 		Status:     status,
 		DurationMs: time.Since(start).Milliseconds(),
 		Cache:      bw.header.Get("X-Cache"),
+		PhasesMs:   parseServerTiming(bw.header.Get("Server-Timing")),
 	}
 
 	var resp Response
@@ -710,4 +760,14 @@ func multiDeadline(v string) time.Duration {
 		return multiMaxDeadline
 	}
 	return d
+}
+
+// multiSettle parses settle_ms; 0 (off) when it is missing, invalid or not
+// below the deadline.
+func multiSettle(v string, deadline time.Duration) time.Duration {
+	ms, err := strconv.Atoi(v)
+	if err != nil || ms <= 0 || int64(ms) >= deadline.Milliseconds() {
+		return 0
+	}
+	return time.Duration(ms) * time.Millisecond
 }
