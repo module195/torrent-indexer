@@ -11,6 +11,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,6 +33,8 @@ type memMeili struct {
 	docs    map[string]map[string]any // nil: the index doesn't exist
 	upserts int                       // documents received by PUT
 	fail    map[string]int            // path suffix -> status
+	tasks   []string                  // status of each upsert's task
+	status  string                    // of new tasks; "" is succeeded
 
 	search *meilisearch.SearchIndexer
 }
@@ -66,6 +69,22 @@ func (m *memMeili) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
+	if uid, ok := strings.CutPrefix(r.URL.Path, "/tasks/"); ok {
+		k, _ := strconv.Atoi(uid)
+		_ = json.NewEncoder(w).Encode(map[string]any{"uid": k, "status": m.tasks[k]})
+		return
+	}
+	if r.URL.Path == "/tasks" {
+		bad := []map[string]any{}
+		for _, uid := range strings.Split(r.URL.Query().Get("uids"), ",") {
+			k, _ := strconv.Atoi(uid)
+			if slices.Contains(strings.Split(r.URL.Query().Get("statuses"), ","), m.tasks[k]) {
+				bad = append(bad, map[string]any{"uid": k, "error": map[string]any{"message": "disk full"}})
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": bad, "total": len(bad)})
+		return
+	}
 	if r.Method == http.MethodPut {
 		var docs []map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&docs); err != nil {
@@ -85,7 +104,9 @@ func (m *memMeili) serve(w http.ResponseWriter, r *http.Request) {
 				m.docs[id][k] = v
 			}
 		}
+		m.tasks = append(m.tasks, cmp.Or(m.status, "succeeded"))
 		w.WriteHeader(http.StatusAccepted)
+		_, _ = fmt.Fprintf(w, `{"taskUid":%d,"status":"enqueued"}`, len(m.tasks)-1)
 		return
 	}
 	if m.docs == nil {
@@ -390,6 +411,70 @@ func TestBetorDumpSkipsUnchangedFile(t *testing.T) {
 				t.Errorf("a skipped sync changed the record: %+v", after)
 			}
 		})
+	}
+}
+
+// Until Meilisearch indexed what the sync sent there is no record, and the
+// route keeps scraping.
+func TestBetorDumpWaitsForMeilisearch(t *testing.T) {
+	ctx := context.Background()
+	url, _ := dumpServer(t, betorSample(t, "dump-6-itens.json"), `"v1"`)
+
+	t.Run("still processing", func(t *testing.T) {
+		m, store := newMemMeili(t), newMemStore()
+		m.status = "processing"
+		s := &BetorDumpSync{URL: url, Interval: 2 * time.Hour, Search: m.search, Store: store}
+		done := make(chan bool, 1)
+		go func() { done <- s.runLocked(ctx) }()
+		m.waitDoc(t, round6S1)
+
+		i, siteHits := newBetorTestIndexer(t, betorSample(t, "imdb-tt10919420.html"), m, store, true)
+		if status, res := getBetor(t, i, "q=tt10919420"); status != http.StatusOK || res.Count == 0 || siteHits.Load() != 1 {
+			t.Errorf("status %d, count %d, site requests %d", status, res.Count, siteHits.Load())
+		}
+		select {
+		case <-done:
+			t.Fatal("the sync ended before its task")
+		default:
+		}
+		if rec := readBetorDumpRecord(ctx, store); rec != nil {
+			t.Errorf("record saved too early: %+v", rec)
+		}
+
+		m.mu.Lock()
+		m.tasks[0] = "succeeded"
+		m.mu.Unlock()
+		if !<-done || !readBetorDumpRecord(ctx, store).indexed() {
+			t.Fatal("the sync must end well once the task does")
+		}
+		if _, res := getBetor(t, i, "q=tt10919420"); res.Count != 2 || siteHits.Load() != 1 {
+			t.Errorf("after the sync: count %d, site requests %d", res.Count, siteHits.Load())
+		}
+	})
+
+	for _, c := range []struct {
+		status  string
+		timeout time.Duration
+	}{{"failed", 0}, {"canceled", 0}, {"processing", 50 * time.Millisecond}, {"enqueued", 50 * time.Millisecond}} {
+		t.Run("ends "+c.status, func(t *testing.T) {
+			m, store := newMemMeili(t), newMemStore()
+			m.status = c.status
+			s := &BetorDumpSync{URL: url, Interval: 2 * time.Hour, Search: m.search, Store: store, ApplyTimeout: c.timeout}
+			// neither the record nor the lock may stay
+			if s.runLocked(ctx) || len(store.values) != 0 {
+				t.Errorf("the sync must fail and leave nothing stored: %q", store.values)
+			}
+		})
+	}
+
+	// only the last of the tasks is polled; an earlier one may have failed
+	m := newMemMeili(t)
+	m.tasks = []string{"succeeded", "failed", "succeeded"}
+	if err := m.search.WaitTasks(ctx, []int64{0, 1, 2}); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Errorf("WaitTasks = %v", err)
+	}
+	if err := m.search.WaitTasks(ctx, []int64{0, 2}); err != nil {
+		t.Errorf("WaitTasks = %v", err)
 	}
 }
 

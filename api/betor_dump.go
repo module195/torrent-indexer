@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,7 +35,10 @@ const (
 	// betorDumpFullEvery sends an unchanged dump again: the index may have
 	// been deleted, or a batch accepted and not applied.
 	betorDumpFullEvery = 24 * time.Hour
-	betorDumpBatchSize = 2000
+	// betorDumpApplyTimeout is how long a sync waits for Meilisearch to index
+	// what it sent (4 s for the whole catalog on a fast machine).
+	betorDumpApplyTimeout = 10 * time.Minute
+	betorDumpBatchSize    = 2000
 	// betorDumpMaxBody caps the downloaded dump. It is above the catalog's
 	// size, and only there so a wrong URL can't fill the memory. The decoder
 	// buffers one whole entry, so a single huge entry costs about twice this
@@ -204,6 +208,8 @@ type BetorDumpSync struct {
 	Metrics  *monitoring.Metrics // optional
 	// RetryDelays overrides betorDumpRetryDelays (tests).
 	RetryDelays []time.Duration
+	// ApplyTimeout overrides betorDumpApplyTimeout (tests).
+	ApplyTimeout time.Duration
 }
 
 // betorDumpRetryDelays are the waits before retrying a failed sync, one per
@@ -327,7 +333,9 @@ func (r *betorDumpRecord) indexed() bool {
 
 // Run downloads the dump, converts it and upserts it in batches. It returns
 // how many documents were sent: 0 when the file did not change since a recent
-// full sync, which is then left alone.
+// full sync, which is then left alone. A full sync is recorded only after
+// Meilisearch indexed every batch: until then /indexers/betor would read an
+// incomplete catalog.
 func (s *BetorDumpSync) Run(ctx context.Context) (int, error) {
 	rec := readBetorDumpRecord(ctx, s.Store)
 	etag := ""
@@ -345,15 +353,23 @@ func (s *BetorDumpSync) Run(ctx context.Context) (int, error) {
 	}
 	docs := betorDumpDocuments(dump.items)
 	sent := 0
+	var tasks []int64
 	for start := 0; start < len(docs); start += betorDumpBatchSize {
 		batch := docs[start:min(start+betorDumpBatchSize, len(docs))]
 		if err := s.keepSiteIMDb(ctx, batch); err != nil {
 			return sent, err
 		}
-		if err := s.Search.UpsertDocuments(batch); err != nil {
+		task, err := s.Search.UpsertDocuments(batch)
+		if err != nil {
 			return sent, err
 		}
+		tasks = append(tasks, task)
 		sent += len(batch)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, cmp.Or(s.ApplyTimeout, betorDumpApplyTimeout))
+	defer cancel()
+	if err := s.Search.WaitTasks(waitCtx, tasks); err != nil {
+		return sent, fmt.Errorf("index documents: %w", err)
 	}
 	now := time.Now().UTC()
 	s.saveRecord(ctx, &betorDumpRecord{Format: betorDumpFormat, FullAt: now, SuccessAt: now, Items: len(dump.items), ETag: dump.etag})

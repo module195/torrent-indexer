@@ -108,9 +108,14 @@ func TestBetorDumpRunUpsertsWithPut(t *testing.T) {
 			_, _ = io.WriteString(w, `{"results":[]}`)
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/tasks") {
+			_, _ = io.WriteString(w, `{"uid":0,"status":"succeeded","results":[],"total":0}`)
+			return
+		}
 		method = r.Method
 		_ = json.NewDecoder(r.Body).Decode(&docs)
 		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"taskUid":0}`)
 	}))
 	defer meili.Close()
 

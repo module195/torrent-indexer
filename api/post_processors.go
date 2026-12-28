@@ -192,7 +192,7 @@ func SendToSearchIndexer(i *Indexer, q *SearchQuery, torrents []schema.IndexedTo
 		return torrents
 	}
 	go func() {
-		if err := i.search.UpsertDocuments(docs); err != nil {
+		if _, err := i.search.UpsertDocuments(docs); err != nil {
 			logging.Warn().Err(err).Int("documents", len(docs)).Msg("Failed to send torrents to Meilisearch")
 		}
 	}()
@@ -283,7 +283,7 @@ func (i *Indexer) indexMetadata(m *magnet.MetadataResponse) {
 	if files := metadataFiles(m); len(files) > 0 {
 		doc["files"] = files
 	}
-	if err := i.search.UpsertDocuments([]map[string]any{doc}); err != nil {
+	if _, err := i.search.UpsertDocuments([]map[string]any{doc}); err != nil {
 		logging.Warn().Err(err).Str("info_hash", m.InfoHash).Msg("Failed to send magnet metadata to Meilisearch")
 	}
 }

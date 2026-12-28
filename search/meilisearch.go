@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -144,18 +145,19 @@ func (t *SearchIndexer) IndexTorrents(torrents []schema.IndexedTorrent) error {
 // UpsertDocuments adds or updates documents (PUT): fields a document does not
 // carry keep the value already stored, unlike IndexTorrents (POST), which
 // replaces the whole document. Each document needs an "id". Fails on any
-// status other than 202, so callers can log it.
-func (t *SearchIndexer) UpsertDocuments(docs []map[string]any) error {
+// status other than 202, so callers can log it. Meilisearch only queues the
+// documents: taskUID is the task that applies them (see WaitTasks).
+func (t *SearchIndexer) UpsertDocuments(docs []map[string]any) (taskUID int64, err error) {
 	url := fmt.Sprintf("%s/indexes/%s/documents?primaryKey=id", t.BaseURL, t.IndexName)
 
 	jsonData, err := json.Marshal(docs)
 	if err != nil {
-		return fmt.Errorf("failed to marshal documents: %w", err)
+		return 0, fmt.Errorf("failed to marshal documents: %w", err)
 	}
 
 	req, err := http.NewRequest(http.MethodPut, url, bytes.NewBuffer(jsonData))
 	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
+		return 0, fmt.Errorf("failed to create request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if t.APIKey != "" {
@@ -164,15 +166,97 @@ func (t *SearchIndexer) UpsertDocuments(docs []map[string]any) error {
 
 	resp, err := t.Client.Do(req)
 	if err != nil {
-		return fmt.Errorf("failed to execute request: %w", err)
+		return 0, fmt.Errorf("failed to execute request: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusAccepted {
 		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("upsert failed: status %d, body: %s", resp.StatusCode, body)
+		return 0, fmt.Errorf("upsert failed: status %d, body: %s", resp.StatusCode, body)
 	}
-	return nil
+	var task struct {
+		UID *int64 `json:"taskUid"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&task); err != nil {
+		return 0, fmt.Errorf("failed to parse the upsert's task: %w", err)
+	}
+	if task.UID == nil {
+		return 0, errors.New("upsert accepted without a task")
+	}
+	return *task.UID, nil
+}
+
+// WaitTasks waits until Meilisearch ran the tasks with these ids, in the order
+// they were queued. It fails when one of them failed or was canceled, and when
+// ctx ends first.
+func (t *SearchIndexer) WaitTasks(ctx context.Context, uids []int64) error {
+	if len(uids) == 0 {
+		return nil
+	}
+	// the queue runs in order, so the last one ends last
+	last := uids[len(uids)-1]
+	for wait := 100 * time.Millisecond; ; wait = min(2*wait, 2*time.Second) {
+		var task struct {
+			Status string `json:"status"`
+		}
+		if err := t.getJSON(ctx, fmt.Sprintf("/tasks/%d", last), &task); err != nil {
+			return fmt.Errorf("read task %d: %w", last, err)
+		}
+		if task.Status != "enqueued" && task.Status != "processing" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("task %d still %s: %w", last, task.Status, ctx.Err())
+		case <-time.After(wait):
+		}
+	}
+
+	list := make([]string, len(uids))
+	for i, uid := range uids {
+		list[i] = strconv.FormatInt(uid, 10)
+	}
+	var bad struct {
+		Total   int `json:"total"`
+		Results []struct {
+			UID   int64 `json:"uid"`
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		} `json:"results"`
+	}
+	if err := t.getJSON(ctx, "/tasks?limit=1&statuses=failed,canceled&uids="+strings.Join(list, ","), &bad); err != nil {
+		return fmt.Errorf("read failed tasks: %w", err)
+	}
+	if bad.Total == 0 {
+		return nil
+	}
+	detail := ""
+	if len(bad.Results) > 0 {
+		detail = fmt.Sprintf(" (task %d: %s)", bad.Results[0].UID, bad.Results[0].Error.Message)
+	}
+	return fmt.Errorf("%d of %d tasks failed or were canceled%s", bad.Total, len(uids), detail)
+}
+
+// getJSON decodes the answer of a GET to path into out.
+func (t *SearchIndexer) getJSON(ctx context.Context, path string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.BaseURL+path, nil)
+	if err != nil {
+		return err
+	}
+	if t.APIKey != "" {
+		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", t.APIKey))
+	}
+	resp, err := t.Client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("status %d, body: %s", resp.StatusCode, body)
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out)
 }
 
 // SearchTorrent searches indexed torrents in Meilisearch based on the query.
