@@ -22,6 +22,10 @@ services:
     environment:
       - LOG_LEVEL=1 # 0=debug, 1=info, 2=warn, 3=error
       - REDIS_HOST=redis
+      ## TMDB (opcional): acha o IMDb das páginas com título só em português.
+      ## Basta uma das duas, no .env (chave gratuita em themoviedb.org).
+      - TMDB_API_READ_ACCESS_TOKEN=${TMDB_API_READ_ACCESS_TOKEN:-}
+      - TMDB_API_KEY=${TMDB_API_KEY:-}
       ## FlareSolverr (opcional, desligado): nenhum indexer ativo precisa dele.
       ## Para ligar, suba também o serviço abaixo:
       ## FLARESOLVERR_ADDRESS=http://flaresolverr:8191 docker compose --profile flaresolverr up -d

@@ -15,7 +15,6 @@ import (
 	"github.com/PuerkitoBio/goquery"
 	"golang.org/x/sync/singleflight"
 
-	"github.com/module195/torrent-indexer/cache"
 	"github.com/module195/torrent-indexer/logging"
 	"github.com/module195/torrent-indexer/magnet"
 	"github.com/module195/torrent-indexer/schema"
@@ -345,7 +344,7 @@ func getTorrentsTorrentFilmesHDs(ctx context.Context, i *Indexer, link string) (
 		searchTitle = regexp.MustCompile(`(?i)\s*(torrent|download|dual|áudio|audio|dublado|legendado|brazilian)\s*`).ReplaceAllString(searchTitle, " ")
 		searchTitle = regexp.MustCompile(`\([^)]*\)`).ReplaceAllString(searchTitle, " ")
 		searchTitle = regexp.MustCompile(`\s+`).ReplaceAllString(strings.TrimSpace(searchTitle), " ")
-		imdbLink = i.torrentFilmesHDsIMDB(ctx, searchTitle, year, reShowSeason.MatchString(title))
+		imdbLink = i.imdbByTitle(ctx, searchTitle, year, reShowSeason.MatchString(title))
 	}
 	// Normaliza para URL completa
 	if imdbLink != "" && !strings.HasPrefix(imdbLink, "http") {
@@ -443,42 +442,6 @@ var (
 	reTfhdsYearParen = regexp.MustCompile(`\(((?:19|20)\d{2})`)
 	reTfhdsYear      = regexp.MustCompile(`\b((?:19|20)\d{2})\b`)
 )
-
-// O site não traz mais o IMDb na página. A busca por título é cacheada (também
-// o "não achei"), porque cada consulta custa até 2 chamadas de 5 s.
-const (
-	tfhdsIMDBCacheTTL     = 7 * 24 * time.Hour
-	tfhdsIMDBMissCacheTTL = 24 * time.Hour
-)
-
-// torrentFilmesHDsIMDB acha o IMDb de uma página pelo título e pelo ano. Só aceita
-// uma resposta do mesmo ano (filme) ou de uma série no ar naquele ano: na dúvida
-// devolve "", porque um ID errado faz o guindex descartar o torrent, e vazio não.
-func (i *Indexer) torrentFilmesHDsIMDB(ctx context.Context, name, year string, series bool) string {
-	if name == "" || year == "" {
-		return ""
-	}
-	key := cache.Key(cache.KindMeta, fmt.Sprintf("tfhds:imdb:%s:%s:%t", strings.ToLower(name), year, series), "")
-	if i.redis != nil {
-		if v, err := i.redis.Get(ctx, key); err == nil {
-			if string(v) == "-" {
-				return ""
-			}
-			return string(v)
-		}
-	}
-
-	link := lookupIMDBByTitleAndYear(ctx, name, year, series)
-
-	if i.redis != nil {
-		if link == "" {
-			_ = i.redis.SetWithExpiration(ctx, key, []byte("-"), tfhdsIMDBMissCacheTTL)
-		} else {
-			_ = i.redis.SetWithExpiration(ctx, key, []byte(link), tfhdsIMDBCacheTTL)
-		}
-	}
-	return link
-}
 
 // tfhdsRelease é o que a página diz de um magnet, antes do scrape de seeders.
 type tfhdsRelease struct {

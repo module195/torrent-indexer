@@ -116,14 +116,8 @@ func getTorrentStarckFilmes(ctx context.Context, i *Indexer, link, referer strin
 	page.Date = starckFilmesDateFromLink(link)
 
 	// The pages carry no IMDb link: look it up by the original title.
-	imdbLink := ""
-	searchTitle := page.OriginalTitle
-	if searchTitle == "" {
-		searchTitle = page.Title
-	}
-	if searchTitle != "" {
-		imdbLink = fetchIMDBByTitle(searchTitle, page.Year)
-	}
+	searchTitle, series := starckFilmesIMDBSearch(page, link)
+	imdbLink := i.imdbByTitle(ctx, searchTitle, page.Year, series)
 
 	indexedTorrents := buildEach(starck_filmes.Label, releases, func(_ int, rel starckFilmesRelease) (schema.IndexedTorrent, bool) {
 		peer, seed, err := goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, rel.InfoHash, rel.Trackers)
@@ -149,6 +143,20 @@ func getTorrentStarckFilmes(ctx context.Context, i *Indexer, link, referer strin
 	})
 
 	return indexedTorrents, nil
+}
+
+// starckFilmesIMDBSearch picks the title to look the IMDb up with, without the
+// season ("Lupin 4ª Temporada" -> "Lupin"), and tells whether the page at link
+// is a series.
+func starckFilmesIMDBSearch(page starckFilmesPage, link string) (title string, series bool) {
+	title = page.OriginalTitle
+	if title == "" {
+		title = page.Title
+	}
+	if !reStarckSeasonSlug.MatchString(link) {
+		return title, false
+	}
+	return strings.TrimSpace(reSeasonTitleTail.ReplaceAllString(title, "")), true
 }
 
 // starckFilmesPage is what a title page says about the whole title.
