@@ -220,7 +220,11 @@ func TestDecodeBetorDumpLanguagesBounded(t *testing.T) {
 // An empty dump is a broken file: recorded as a good sync, it would make
 // /indexers/betor answer empty from the index for hours.
 func TestBetorDumpEmptyIsNotASync(t *testing.T) {
-	for _, body := range []string{`[]`, `[{},{"torrent_name":"no magnet"}]`} {
+	for _, body := range []string{
+		`[]`,
+		`[{},{"torrent_name":"no magnet"}]`,
+		`[{"torrent_name":"x","magnet_uri":"junk"}]`,
+	} {
 		src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = io.WriteString(w, body)
 		}))

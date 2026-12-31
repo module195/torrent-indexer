@@ -205,6 +205,8 @@ func (f *fakeTitleAPIs) tmdb(r *http.Request) (string, string) {
 			{"id":1,"name":"Perdidos no Espaço: Bastidores","original_name":"x","first_air_date":"2018-01-01"},
 			{"id":2,"name":"Perdidos no Espaço","original_name":"Lost in Space","first_air_date":"1965-09-15"},
 			{"id":3,"name":"Perdidos no Espaço","original_name":"Lost in Space","first_air_date":"2018-04-13"}]}`
+	case "/tv/1 ": // another work with a longer name: it has an IMDb, and must not be used
+		return call, `{"id":1,"status":"Ended","last_air_date":"2021-12-01","external_ids":{"imdb_id":"tt9999999"}}`
 	case "/tv/2 ":
 		return call, `{"id":2,"status":"Ended","last_air_date":"1968-03-06","external_ids":{"imdb_id":"tt0058824"}}`
 	case "/tv/3 ":
