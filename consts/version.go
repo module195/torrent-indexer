@@ -9,8 +9,7 @@ var (
 	buildTime string = "unknown" // RFC 3339, UTC
 )
 
-// GetBuildInfo returns what -ldflags injected (the release binaries and the
-// Dockerfile). For a plain "go build" the revision is the commit Go stamps
+// GetBuildInfo returns what -ldflags injected (the Dockerfile). For a plain "go build" the revision is the commit Go stamps
 // from .git, and the time is "unknown".
 func GetBuildInfo() map[string]string {
 	revision := gitSha
