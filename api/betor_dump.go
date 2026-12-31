@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -77,6 +78,7 @@ const (
 // float64 so a float in the dump does not fail the whole decode.
 type betorDumpItem struct {
 	IMDbID      *string        `json:"imdb_id"`
+	ItemType    string         `json:"item_type"` // "movie" or "tv"
 	TorrentName string         `json:"torrent_name"`
 	MagnetXT    string         `json:"magnet_xt"`
 	MagnetURI   string         `json:"magnet_uri"`
@@ -449,7 +451,8 @@ func (s *BetorDumpSync) saveRecord(ctx context.Context, rec *betorDumpRecord) {
 
 // keepSiteIMDb takes the IMDb out of the documents whose stored copy got its
 // own from a scraper (imdb_src "site"): the dump tags part of the new seasons
-// with a wrong ID, and would put it back on every sync.
+// with a wrong ID, and would put it back on every sync. A link the catalog gave
+// before and dropped now is cleared: the upsert keeps the fields it doesn't get.
 func (s *BetorDumpSync) keepSiteIMDb(ctx context.Context, docs []map[string]any) error {
 	ids := make([]string, len(docs))
 	for i, doc := range docs {
@@ -466,15 +469,20 @@ func (s *BetorDumpSync) keepSiteIMDb(ctx context.Context, docs []map[string]any)
 	if err != nil {
 		return fmt.Errorf("read stored documents: %w", err)
 	}
-	fromSite := make(map[string]bool, len(stored))
+	fromSite, fromBetor := make(map[string]bool, len(stored)), make(map[string]bool, len(stored))
 	for _, d := range stored {
 		fromSite[d.ID] = d.IMDbSrc == imdbSourceSite
+		fromBetor[d.ID] = d.IMDbSrc == imdbSourceBetor
 	}
 	for i, doc := range docs {
 		if fromSite[ids[i]] {
-			delete(doc, "imdb")
-			delete(doc, "imdb_id")
-			delete(doc, "imdb_src")
+			for _, k := range imdbFields {
+				delete(doc, k)
+			}
+		} else if doc["imdb"] == nil && fromBetor[ids[i]] {
+			for _, k := range imdbFields {
+				doc[k] = nil
+			}
 		}
 	}
 	return nil
@@ -586,6 +594,7 @@ func brokenJSON(err error) bool {
 // info hash (the last entry wins).
 func betorDumpDocuments(items []betorDumpItem) []map[string]any {
 	common := betorDumpCommonWords(items)
+	films := betorDumpFilms(items)
 	pos := make(map[string]int, len(items))
 	docs := make([]map[string]any, 0, len(items))
 	for _, it := range items {
@@ -593,9 +602,17 @@ func betorDumpDocuments(items []betorDumpItem) []map[string]any {
 		if !ok {
 			continue
 		}
+		wrongFilm := films[it.imdbID()] && reSeasonName.MatchString(it.TorrentName)
+		if wrongFilm {
+			t.IMDB = "" // a season tagged with the film of the same name
+		}
 		doc := compactTorrentDocument(t, imdbSourceBetor)
 		doc["betor_dump"] = true
 		if i, seen := pos[t.InfoHash]; seen {
+			if wrongFilm {
+				// the same torrent in another post, with its IMDb link
+				copyIMDb(doc, docs[i])
+			}
 			docs[i] = doc
 			continue
 		}
@@ -603,6 +620,34 @@ func betorDumpDocuments(items []betorDumpItem) []map[string]any {
 		docs = append(docs, doc)
 	}
 	return docs
+}
+
+// imdbFields are the fields of a document that hold its IMDb link.
+var imdbFields = []string{"imdb", "imdb_id", "imdb_src"}
+
+func copyIMDb(dst, src map[string]any) {
+	for _, k := range imdbFields {
+		if v, ok := src[k]; ok {
+			dst[k] = v
+		}
+	}
+}
+
+// reSeasonName matches a torrent name that says a season or an episode:
+// "S01E02", "S01", "1x02", "1ª Temporada", "Temporada 1".
+var reSeasonName = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:s\d{1,2}[ ._-]?e\d{1,3}|s\d{2}(?:[^a-z0-9]|$)|\d{1,2}x\d{2}(?:[^a-z0-9]|$)|\d{1,2}\s*[ªaº]?[ ._]*temporada|temporada[ ._]*\d)`)
+
+// betorDumpFilms returns the IMDb IDs the catalog has only as a film. One it
+// also has as a series is a slip of the catalog's type, not of its ID.
+func betorDumpFilms(items []betorDumpItem) map[string]bool {
+	films := map[string]bool{}
+	for _, it := range items {
+		if id := it.imdbID(); id != "" {
+			film, seen := films[id]
+			films[id] = it.ItemType == "movie" && (film || !seen)
+		}
+	}
+	return films
 }
 
 // betorDumpTorrent converts one dump entry the way parseBetorItem converts a

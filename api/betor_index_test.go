@@ -537,6 +537,27 @@ func TestBetorDumpKeepsSiteIMDb(t *testing.T) {
 	})
 }
 
+// The sync takes back a wrong IMDb it gave before, and only that one.
+func TestBetorDumpClearsTheFilmIMDb(t *testing.T) {
+	hash := func(k int) string { return fmt.Sprintf("%040x", k) }
+	stored := func(k int, src any) map[string]any {
+		return map[string]any{"id": hash(k), "size": "1 GB", "imdb": "https://www.imdb.com/title/tt0090073/", "imdb_id": "tt0090073", "imdb_src": src}
+	}
+	entry := `{"imdb_id":"tt0090073","item_type":"movie","torrent_name":"Stick S02E0%d","magnet_uri":"magnet:?xt=urn:btih:%s"}`
+	url, _ := dumpServer(t, "["+fmt.Sprintf(entry, 1, hash(1))+","+fmt.Sprintf(entry, 2, hash(2))+"]", `"v1"`)
+	m := newMemMeili(t, stored(1, "betor"), stored(2, "site"))
+	s := &BetorDumpSync{URL: url, Search: m.search}
+	if sent, err := s.Run(context.Background()); err != nil || sent != 2 {
+		t.Fatalf("Run = %d, %v", sent, err)
+	}
+	if d := m.doc(hash(1)); d["imdb"] != nil || d["imdb_id"] != nil || d["imdb_src"] != nil || d["size"] != "1 GB" {
+		t.Errorf("from betor: %v", d)
+	}
+	if d := m.doc(hash(2)); d["imdb_id"] != "tt0090073" {
+		t.Errorf("from a site: %v", d)
+	}
+}
+
 // The same torrent with its hash in base32 and in hex is one document.
 func TestBetorDumpBase32AndHexAreOneDocument(t *testing.T) {
 	const files = `"torrent_files":["a.mkv"],"inserted_at":"2026-12-27 15:43:29.274000"`
