@@ -222,8 +222,11 @@ func (rc *ResponseCache) Wrap(label string, next http.HandlerFunc) http.HandlerF
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
-			WithXCacheBypass(next)(w, r)
-			return
+			// the handlers read only the query, so any method is a search and
+			// answers like a GET: run past the cache, a POST was a way around
+			// RESPONSE_CACHE_BYPASS_TOKEN
+			r = r.Clone(r.Context())
+			r.Method, r.Body, r.ContentLength = http.MethodGet, http.NoBody, 0
 		}
 		fresh := wantsFresh(r)
 		// the handler sees the same query the key is built from
