@@ -105,10 +105,13 @@ func getDocumentWithTTL(ctx context.Context, i *Indexer, link, referer string, t
 	return doc, nil
 }
 
+// trackerPeers is what scrapePeers calls; a variable so tests stay off the network.
+var trackerPeers = goscrape.GetLeechsAndSeeds
+
 // scrapePeers asks the trackers for the leechers and seeders of a torrent.
 func (i *Indexer) scrapePeers(ctx context.Context, infoHash string, trackers []string) (leech, seed int, err error) {
 	defer phaseMeterFrom(ctx).time(stepPeers)()
-	return goscrape.GetLeechsAndSeeds(ctx, i.redis, i.metrics, infoHash, trackers)
+	return trackerPeers(ctx, i.redis, i.metrics, infoHash, trackers)
 }
 
 // getListingDocument fetches a page whose content changes often (search

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -662,5 +663,47 @@ func Test_sourcesBetorDump(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// One item with no seeders in the catalog waits over half a second when no
+// tracker answers: one after the other, a page with 30 of them took 17 s.
+func TestBetorScrapeAsksTheTrackersAtTheSameTime(t *testing.T) {
+	const n = 30
+	var html strings.Builder
+	html.WriteString("<html><head><title>Lupin - Catálogo BeTor</title></head><body>")
+	for k := 1; k <= n; k++ {
+		fmt.Fprintf(&html, `<div class="item" data-torrent-name="Lupin S04E%02d" data-torrent-magnet-uri="magnet:?xt=urn:btih:%040x"></div>`, k, k)
+	}
+	html.WriteString("</body></html>")
+
+	var arrived atomic.Int32
+	all, gaveUp := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	old := trackerPeers
+	defer func() { trackerPeers = old }()
+	trackerPeers = func(context.Context, *cache.Redis, *monitoring.Metrics, string, []string) (int, int, error) {
+		if arrived.Add(1) == n {
+			close(all)
+		}
+		select {
+		case <-all:
+			return 1, 2, nil
+		case <-gaveUp:
+		case <-time.After(5 * time.Second):
+			once.Do(func() { close(gaveUp) })
+		}
+		return 0, 0, errors.New("the others did not come")
+	}
+
+	i, _ := newBetorTestIndexer(t, html.String(), newMemMeili(t), newMemStore(), false)
+	status, res := getBetor(t, i, "q=tt15239678")
+	if status != http.StatusOK || res.Count != n {
+		t.Fatalf("status %d, count %d, want %d", status, res.Count, n)
+	}
+	for k, r := range res.Results {
+		if r.SeedCount != 2 || !strings.HasPrefix(r.Title, fmt.Sprintf("Lupin S04E%02d", k+1)) {
+			t.Fatalf("result %d = %q with %d seeders: order or seeders lost", k, r.Title, r.SeedCount)
+		}
 	}
 }
