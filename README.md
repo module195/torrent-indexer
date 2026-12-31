@@ -41,7 +41,7 @@ The server will be available at [http://localhost:8080/](http://localhost:8080/)
 
 ### Updating Meilisearch
 
-Meilisearch doesn't start on a database written by another version, so an image bump in `docker-compose.yml` needs one extra step on a server that already has data. Back up the `meili-data` volume first (the upgrade can't be undone), then start the new image once with `MEILI_UPGRADE_DB=true` in the `meilisearch` service's `environment`, and remove the variable when `docker compose logs meilisearch` shows it is up. Without a backup worth keeping, deleting the volume also works: the betor dump and the next searches fill the index again. In that case also delete the Redis key `betor-dump:sync`, or the dump may wait up to 24 hours to be sent again and `/indexers/betor` answers with what the index has until then.
+Meilisearch doesn't start on a database written by another version, so an image bump in `docker-compose.yml` needs one extra step on a server that already has data. Back up the `meili-data` volume first (the upgrade can't be undone), then start the new image once with `MEILI_UPGRADE_DB=true` in the `meilisearch` service's `environment`, and remove the variable when `docker compose logs meilisearch` shows it is up. Without a backup worth keeping, deleting the volume also works: the betor dump and the next searches fill the index again. The indexer notices at the next sync (or restart) that the dump is gone and sends it again.
 
 ## Configuration
 
@@ -77,14 +77,14 @@ You can configure the server using the following environment variables:
 - `MEILISEARCH_ADDRESS`: (optional) The address of the MeiliSearch instance. Default: `N/A`
 - `MEILISEARCH_KEY`: (optional) The API key of the MeiliSearch instance. With the betor dump on, a key other than the master key also needs the actions `documents.get` and `tasks.get`. Default: `N/A`
 - `BETOR_DUMP`: (optional) `true` or `false` to turn the betor dump sync on or off without touching `BETOR_DUMP_URL`. `false` keeps it off even when `BETOR_DUMP_URL` is set; `true` turns it on and uses `https://catalogo-data.betor.top/items.json` when `BETOR_DUMP_URL` is empty. Needs `MEILISEARCH_ADDRESS`. Default: `N/A` (on when `BETOR_DUMP_URL` is set)
-- `BETOR_DUMP_URL`: (optional) URL of the betor catalog dump (e.g. `https://catalogo-data.betor.top/items.json`). When set, together with `MEILISEARCH_ADDRESS`, the indexer loads the whole catalog into Meilisearch at start and then on every interval, and `/indexers/betor?q=tt...` answers from it instead of the site (see "API for aggregating clients"). The route starts using a load only after Meilisearch finished indexing it (a load it does not finish in 10 minutes counts as failed). An unchanged file (same `ETag`) is not sent again, except once every 24 hours. Documents are upserted (PUT), so fields a scraper stored for the same hash and the dump doesn't have are kept (`files` and `date` come from the dump when it has them), and so is an IMDb link that came from another site (`imdb_src: site` in the document); base32 hashes become lowercase hex; a torrent whose name does not match the other names of its IMDb ID keeps its document but loses the IMDb link. A Redis lock keeps several replicas from running it at once. Default: `N/A` (disabled)
-- `BETOR_DUMP_INTERVAL`: (optional) How often to reload `BETOR_DUMP_URL`, in duration format (minimum `1m`). Default: `2h` (`8h` before 2026-12). A failed load is retried after 1, 2 and 5 minutes before waiting for the next interval
+- `BETOR_DUMP_URL`: (optional) URL of the betor catalog dump (e.g. `https://catalogo-data.betor.top/items.json`). When set, together with `MEILISEARCH_ADDRESS`, the indexer loads the whole catalog into Meilisearch at start and then on every interval, and `/indexers/betor?q=tt...` answers from it instead of the site (see "API for aggregating clients"). The route starts using a load only after Meilisearch finished indexing it (a load it does not finish in 10 minutes counts as failed). An unchanged file (same `ETag`) is not sent again, except once every 24 hours. Documents are upserted (PUT), so fields a scraper stored for the same hash and the dump doesn't have are kept (`files` and `date` come from the dump when it has them), and so is an IMDb link that came from another site (`imdb_src: site` in the document); base32 hashes become lowercase hex; a torrent whose name does not match the other names of its IMDb ID keeps its document but loses the IMDb link. A Redis lock keeps several replicas from running it at once, and a replica skips it when another finished one less than half an interval ago. An entry the indexer can't read is skipped; with more than 5% of them the load fails. Default: `N/A` (disabled)
+- `BETOR_DUMP_INTERVAL`: (optional) How often to reload `BETOR_DUMP_URL`, in duration format (minimum `1m`). Default: `2h` (`8h` before 2026-12). A failed load is retried after 1, 2 and 5 minutes before waiting for the next interval, and one that found another replica running tries again after 5 minutes
 - `REDIS_HOST`: (optional) The address of the Redis instance. Default: `localhost`
 - `REDIS_PASSWORD`: (optional) The password of the Redis instance. Default: `N/A`
 - `SHORT_LIVED_CACHE_EXPIRATION` (optional) The expiration time of the short-lived cache in duration format. Default: `30m`
     - This cache is used to cache homepage or search results.
     - Example: `30m`, `1h`, `1h30m`, `1h30m30s`
-- `LONG_LIVED_CACHE_EXPIRATION` (optional) The expiration time of the long-lived cache in duration format. Default: `7d`
+- `LONG_LIVED_CACHE_EXPIRATION` (optional) The expiration time of the long-lived cache in duration format. Default: `24h`
     - This cache is used to store the torrent webpages (posts). You can set it to a higher value because the torrent pages are not updated frequently.
 
 ### Extra Configuration
@@ -131,7 +131,7 @@ These additions are optional: existing routes and their JSON are unchanged, exce
 
 ## Integrating with Jackett
 
-You can integrate this indexer with Jackett by adding a new Torznab custom indexer. Here is an example of how to do it for the `bludv` indexer:
+You can integrate this indexer with Jackett by adding a new Torznab custom indexer. Here is an example of how to do it for the `bludv_ru` indexer:
 
 ```yaml
 ---
@@ -159,7 +159,7 @@ settings: []
 
 search:
   paths:
-    - path: "indexers/bludv?filter_results=true&q={{ .Keywords }}"
+    - path: "indexers/bludv_ru?filter_results=true&q={{ .Keywords }}"
       response:
         type: json
 

@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -135,11 +134,9 @@ func TestTorrentFilmesHDsBlockedPosts(t *testing.T) {
 }
 
 // With Redis: the raw result cache answers a repeat with HIT, and nocache=1
-// skips it. Skipped where no Redis runs (CI).
+// skips it.
 func TestTorrentFilmesHDsNoCache(t *testing.T) {
-	if err := cache.NewRedis().SetWithExpiration(context.Background(), "test:ping", []byte("1"), time.Second); err != nil {
-		t.Skip("no Redis:", err)
-	}
+	testRedis(t)
 	var hits atomic.Int32
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)

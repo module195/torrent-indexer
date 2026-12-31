@@ -129,20 +129,20 @@ func ParseSize(sizeStr string) int64 {
 		return 0
 	}
 
-	unit := matches[2]
+	unit := strings.ToUpper(matches[2])
 
 	// Convert to bytes based on unit
 	var multiplier int64
 	switch unit {
 	case "B":
 		multiplier = 1
-	case "KB", "Kb", "kb":
+	case "KB":
 		multiplier = 1024
-	case "MB", "Mb", "mb":
+	case "MB":
 		multiplier = 1024 * 1024
-	case "GB", "Gb", "gb":
+	case "GB":
 		multiplier = 1024 * 1024 * 1024
-	case "TB", "Tb", "tb":
+	case "TB":
 		multiplier = 1024 * 1024 * 1024 * 1024
 	default:
 		return 0

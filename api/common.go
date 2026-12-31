@@ -16,6 +16,7 @@ import (
 	"github.com/PuerkitoBio/goquery"
 	"github.com/module195/torrent-indexer/cache"
 	"github.com/module195/torrent-indexer/logging"
+	"github.com/module195/torrent-indexer/requester"
 	"github.com/module195/torrent-indexer/schema"
 	goscrape "github.com/module195/torrent-indexer/scrape"
 	"github.com/module195/torrent-indexer/utils"
@@ -28,7 +29,7 @@ var (
 	reYearField       = regexp.MustCompile(`(?:Lançamento|Year): (.*)`)
 	reFourDigits      = regexp.MustCompile(`\b(\d{4})\b`)
 	reYearInParens    = regexp.MustCompile(`\((\d{4})\)`)
-	reSizeGBMB        = regexp.MustCompile(`(\d+[\.,]?\d+) ?(GB|MB)`)
+	reSizeGBMB        = regexp.MustCompile(`(\d+(?:[.,]\d+)?) ?(GB|MB)`)
 	reWhitespace      = regexp.MustCompile(`\s+`)
 	reEpisodeMarkers  = regexp.MustCompile(`(?i)\s*(S\d{1,2}E\d{1,2}|S\d{1,2}|temporada\s*\d+|episodio\s*\d+|episódio\s*\d+|season\s*\d+|episode\s*\d+|ep\.?\s*\d+)\s*`)
 	reYearWord        = regexp.MustCompile(`\b(19|20)\d{2}\b`)
@@ -75,6 +76,9 @@ func getDocumentWithTTL(ctx context.Context, i *Indexer, link, referer string, t
 		return nil, err
 	}
 	defer resp.Close()
+	// an error page (404) says nothing lasting about the post: kept here, it hid
+	// a post that came back for the whole long-lived expiration
+	errorPage := requester.IsErrorPage(resp)
 
 	body, err := io.ReadAll(resp)
 	if err != nil {
@@ -82,7 +86,9 @@ func getDocumentWithTTL(ctx context.Context, i *Indexer, link, referer string, t
 	}
 
 	// set cache
-	if ttl > 0 {
+	if errorPage {
+		logging.Debug().Str("url", link).Msg("Not caching an error page")
+	} else if ttl > 0 {
 		err = i.redis.SetWithExpiration(ctx, docKey, body, ttl)
 	} else {
 		err = i.redis.Set(ctx, docKey, body)
@@ -160,8 +166,6 @@ var datePatterns = []datePattern{
 	{regexp.MustCompile(`\d{4}-\d{2}-\d{2}`), "2006-01-02"},
 	{regexp.MustCompile(`\d{2}-\d{2}-\d{4}`), "02-01-2006"},
 	{regexp.MustCompile(`\d{2}/\d{2}/\d{4}`), "02/01/2006"},
-	// Release Date: 4, October
-	{regexp.MustCompile(`\d{1,2},? [A-Za-z]+`), "2, January"},
 	// Release Date: October 4, 2020
 	{regexp.MustCompile(`[A-Za-z]+ \d{1,2},? \d{4}`), "January 2, 2006"},
 }

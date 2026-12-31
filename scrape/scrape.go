@@ -215,6 +215,38 @@ func internalIP(ip net.IP) bool {
 	return !ok || !netguard.IsPublic(addr)
 }
 
+// maxTrackerAddrs bounds trackerAddrs: the host comes from the magnets of the
+// scraped pages, so nothing else limits how many different ones appear.
+const maxTrackerAddrs = 5000
+
+var trackerAddrsCount atomic.Int64
+
+func storeTrackerAddr(hostport string, a trackerAddr) {
+	if _, known := trackerAddrs.Swap(hostport, a); known || trackerAddrsCount.Add(1) <= maxTrackerAddrs {
+		return
+	}
+	// drops the expired ones, or everything when all are still valid: it is a
+	// cache, and the next scrape resolves again
+	now := time.Now()
+	var expired []any
+	trackerAddrs.Range(func(k, v any) bool {
+		if now.After(v.(trackerAddr).expires) {
+			expired = append(expired, k)
+		}
+		return true
+	})
+	if len(expired) == 0 {
+		trackerAddrs.Clear()
+		trackerAddrsCount.Store(0)
+		return
+	}
+	for _, k := range expired {
+		if _, loaded := trackerAddrs.LoadAndDelete(k); loaded {
+			trackerAddrsCount.Add(-1)
+		}
+	}
+}
+
 func resolveTracker(hostport string, timeout time.Duration) (string, error) {
 	if v, ok := trackerAddrs.Load(hostport); ok {
 		if a := v.(trackerAddr); time.Now().Before(a.expires) {
@@ -241,7 +273,7 @@ func resolveTracker(hostport string, timeout time.Duration) (string, error) {
 		var dnsErr *net.DNSError
 		// a lookup that only timed out says nothing about the tracker, so it isn't kept
 		if !errors.As(err, &dnsErr) || !dnsErr.IsTimeout {
-			trackerAddrs.Store(hostport, trackerAddr{err: err, expires: time.Now().Add(trackerAddrFailTTL)})
+			storeTrackerAddr(hostport, trackerAddr{err: err, expires: time.Now().Add(trackerAddrFailTTL)})
 		}
 		return "", err
 	}
@@ -253,11 +285,11 @@ func resolveTracker(hostport string, timeout time.Duration) (string, error) {
 		}
 	}
 	if ip == nil {
-		trackerAddrs.Store(hostport, trackerAddr{err: ErrInternalTracker, expires: time.Now().Add(trackerAddrFailTTL)})
+		storeTrackerAddr(hostport, trackerAddr{err: ErrInternalTracker, expires: time.Now().Add(trackerAddrFailTTL)})
 		return "", ErrInternalTracker
 	}
 	addr := net.JoinHostPort(ip.String(), port)
-	trackerAddrs.Store(hostport, trackerAddr{addr: addr, expires: time.Now().Add(trackerAddrTTL)})
+	storeTrackerAddr(hostport, trackerAddr{addr: addr, expires: time.Now().Add(trackerAddrTTL)})
 	return addr, nil
 }
 

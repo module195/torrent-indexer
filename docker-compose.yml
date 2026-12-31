@@ -55,7 +55,7 @@ services:
       # Liga/desliga a sincronização do dump do betor (false desliga mesmo com BETOR_DUMP_URL)
       # - BETOR_DUMP=true
       # - BETOR_DUMP_URL=https://catalogo-data.betor.top/items.json
-      # - BETOR_DUMP_INTERVAL=8h
+      # - BETOR_DUMP_INTERVAL=2h
 
       ## Magnet Metadata API (opcional, desligada): tamanho e lista de arquivos
       ## que os sites não dão. Para ligar, suba também o serviço abaixo:

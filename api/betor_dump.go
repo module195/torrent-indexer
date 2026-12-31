@@ -25,10 +25,20 @@ const (
 	// when they change: the next sync then sends everything again, and until
 	// it ends /indexers/betor scrapes the site.
 	betorDumpFormat = 2
-	// The lock was "betor-dump:lock" before the record existed. A new key keeps
-	// the lock an older binary left from skipping the first sync.
-	betorDumpLockKey   = "betor-dump:lock:v2"
+	// The lock of the older binaries ("...:v2") stayed for half the interval
+	// after a sync. A new key keeps the one they left from skipping the first.
+	betorDumpLockKey   = "betor-dump:lock:v3"
 	betorDumpRecordKey = "betor-dump:sync"
+	// betorDumpLockTTL only matters when the process dies during a sync: the
+	// lock is released at the end. It is above the longest run (5 minutes of
+	// download, 10 to index, and the upload between them).
+	betorDumpLockTTL = 30 * time.Minute
+	// betorDumpBusyRetry is the wait when another replica is syncing, or died
+	// while it was.
+	betorDumpBusyRetry = 5 * time.Minute
+	// betorDumpMaxBadShare is the share of unreadable entries up to which the
+	// rest of the dump is still loaded.
+	betorDumpMaxBadShare = 0.05
 	// betorDumpRecordTTL is how long after the last good sync the route still
 	// answers from the index.
 	betorDumpRecordTTL = 7 * 24 * time.Hour
@@ -126,7 +136,7 @@ func decodeJSONStrings(data []byte, field string, maxItems, maxLen int) ([]strin
 		return nil, nil
 	}
 	if i >= len(data) || data[i] != '[' {
-		return nil, fmt.Errorf("%s: expected an array", field)
+		return nil, &dumpFieldError{field, "expected an array"}
 	}
 	out := []string{}
 	i = skipJSONSpace(data, i+1)
@@ -135,16 +145,16 @@ func decodeJSONStrings(data []byte, field string, maxItems, maxLen int) ([]strin
 	}
 	for {
 		if i >= len(data) || data[i] != '"' {
-			return nil, fmt.Errorf("%s: expected strings", field)
+			return nil, &dumpFieldError{field, "expected strings"}
 		}
 		end := endOfJSONString(data, i)
 		if end < 0 {
-			return nil, fmt.Errorf("%s: unterminated string", field)
+			return nil, &dumpFieldError{field, "unterminated string"}
 		}
 		if len(out) < maxItems {
 			var s string
 			if err := json.Unmarshal(data[i:end], &s); err != nil {
-				return nil, fmt.Errorf("%s: %w", field, err)
+				return nil, &dumpFieldError{field, err.Error()}
 			}
 			if len(s) > maxLen {
 				s = strings.ToValidUTF8(s[:maxLen], "")
@@ -154,7 +164,7 @@ func decodeJSONStrings(data []byte, field string, maxItems, maxLen int) ([]strin
 		}
 		i = skipJSONSpace(data, end)
 		if i >= len(data) {
-			return nil, fmt.Errorf("%s: unterminated array", field)
+			return nil, &dumpFieldError{field, "unterminated array"}
 		}
 		switch data[i] {
 		case ',':
@@ -162,10 +172,15 @@ func decodeJSONStrings(data []byte, field string, maxItems, maxLen int) ([]strin
 		case ']':
 			return out, nil
 		default:
-			return nil, fmt.Errorf("%s: expected , or ]", field)
+			return nil, &dumpFieldError{field, "expected , or ]"}
 		}
 	}
 }
+
+// dumpFieldError is a list of the dump that is JSON but not the list expected.
+type dumpFieldError struct{ field, problem string }
+
+func (e *dumpFieldError) Error() string { return e.field + ": " + e.problem }
 
 // skipJSONSpace returns the first index at or after i that is not JSON
 // whitespace.
@@ -210,7 +225,18 @@ type BetorDumpSync struct {
 	RetryDelays []time.Duration
 	// ApplyTimeout overrides betorDumpApplyTimeout (tests).
 	ApplyTimeout time.Duration
+	// BusyRetry overrides betorDumpBusyRetry (tests).
+	BusyRetry time.Duration
 }
+
+// syncOutcome is how one attempt of the sync ended.
+type syncOutcome int
+
+const (
+	syncFailed syncOutcome = iota
+	syncDone               // synced, or another replica did it recently
+	syncBusy               // another replica holds the lock
+)
 
 // betorDumpRetryDelays are the waits before retrying a failed sync, one per
 // attempt; once they run out, the next try is the regular interval.
@@ -230,8 +256,14 @@ func (s *BetorDumpSync) Start(ctx context.Context) {
 		var retry <-chan time.Time
 		attempt := 0
 		run := func() {
-			if s.runLocked(ctx) {
+			switch s.runLocked(ctx) {
+			case syncDone:
 				attempt, retry = 0, nil
+				return
+			case syncBusy:
+				// not an attempt: the lock may be of a process that died, and
+				// the sync must not wait for the next interval then
+				retry = time.After(cmp.Or(s.BusyRetry, betorDumpBusyRetry))
 				return
 			}
 			if attempt < len(delays) {
@@ -257,43 +289,64 @@ func (s *BetorDumpSync) Start(ctx context.Context) {
 	}()
 }
 
-// runLocked runs a sync unless another replica holds the lock. Without Redis
-// (or with Redis down) it runs anyway: a duplicate upsert is harmless. It
-// reports false only when this run failed; the lock is then released, so a
-// retry (or a restart) is not skipped for the lock's whole TTL.
-func (s *BetorDumpSync) runLocked(ctx context.Context) (ok bool) {
+// runLocked runs a sync unless another replica is running it or finished one
+// less than half an interval ago. Without Redis (or with Redis down) it runs
+// anyway: a duplicate upsert is harmless. The lock covers only the run, and is
+// released however it ends; whether a sync is due comes from the record, which
+// is written only after a good one. The lock used to stay for half the interval
+// and to say both things: a restart during a sync left the index without it for
+// hours (28/12).
+func (s *BetorDumpSync) runLocked(ctx context.Context) (outcome syncOutcome) {
 	// runs in the background sync goroutine: a panic on dump data must cost
 	// this sync, not the process
 	defer utils.RecoverAsError(nil, "betor dump sync")
-	locked := false
 	if s.Store != nil {
-		ttl := s.Interval / 2
-		if ttl < 10*time.Minute {
-			ttl = 10 * time.Minute
-		}
-		got, err := s.Store.SetNX(ctx, betorDumpLockKey, []byte(time.Now().Format(time.RFC3339)), ttl)
+		got, err := s.Store.SetNX(ctx, betorDumpLockKey, []byte(time.Now().Format(time.RFC3339)), betorDumpLockTTL)
 		if err == nil && !got {
-			logging.Info().Msg("Betor dump sync skipped: another replica ran it recently")
-			return true
+			logging.Info().Msg("Betor dump sync skipped: another replica is running it")
+			return syncBusy
 		}
-		locked = err == nil
+		if err == nil {
+			defer func() {
+				if derr := s.Store.Del(context.WithoutCancel(ctx), betorDumpLockKey); derr != nil {
+					logging.Warn().Err(derr).Msg("Failed to release the betor dump lock")
+				}
+			}()
+		}
+	}
+	s.dropLostRecord(ctx)
+	if rec := readBetorDumpRecord(ctx, s.Store); rec.indexed() && time.Since(rec.SuccessAt) < s.Interval/2 {
+		logging.Info().Time("last_success", rec.SuccessAt).Msg("Betor dump sync skipped: it ran recently")
+		return syncDone
 	}
 	start := time.Now()
 	n, err := s.Run(ctx)
 	if err != nil {
 		logging.Error().Err(err).Int("documents", n).Msg("Betor dump sync failed")
-		if locked {
-			if derr := s.Store.Del(context.WithoutCancel(ctx), betorDumpLockKey); derr != nil {
-				logging.Warn().Err(derr).Msg("Failed to release the betor dump lock")
-			}
-		}
-		return false
+		return syncFailed
 	}
 	logging.Info().Int("documents", n).Dur("took", time.Since(start)).Msg("Betor dump sync done")
 	if s.Metrics != nil {
 		s.Metrics.BetorDumpLastSuccess.SetToCurrentTime()
 	}
-	return true
+	return syncDone
+}
+
+// dropLostRecord forgets the last sync when Meilisearch no longer has its
+// documents (the volume was deleted): with the record, the sync would find the
+// file unchanged for up to a day, and /indexers/betor would answer empty.
+func (s *BetorDumpSync) dropLostRecord(ctx context.Context) {
+	if !readBetorDumpRecord(ctx, s.Store).indexed() {
+		return
+	}
+	has, err := s.Search.HasBetorDump(ctx)
+	if err != nil || has {
+		return // Meilisearch down says nothing about the index
+	}
+	logging.Warn().Msg("Meilisearch lost the betor dump; loading it again")
+	if err := s.Store.Del(ctx, betorDumpRecordKey); err != nil {
+		logging.Warn().Err(err).Msg("Failed to drop the betor dump record")
+	}
 }
 
 // betorDumpRecord is what the store remembers of the syncs.
@@ -466,7 +519,8 @@ func (s *BetorDumpSync) fetch(ctx context.Context, etag string) (betorDumpFile, 
 // decodeBetorDump streams the dump's JSON array one entry at a time. Entries
 // with no magnet are dropped (betorDumpTorrent would skip them anyway), and
 // more than maxItems useful entries, or maxFiles files in them, fails the
-// decode instead of growing without bound.
+// decode instead of growing without bound. An entry of the wrong shape is
+// skipped, up to betorDumpMaxBadShare of them.
 func decodeBetorDump(r io.Reader, maxItems, maxFiles int) ([]betorDumpItem, error) {
 	dec := json.NewDecoder(r)
 	tok, err := dec.Token()
@@ -477,11 +531,20 @@ func decodeBetorDump(r io.Reader, maxItems, maxFiles int) ([]betorDumpItem, erro
 		return nil, fmt.Errorf("decode dump: expected a JSON array")
 	}
 	var items []betorDumpItem
-	files := 0
+	files, entries, bad := 0, 0, 0
+	var badErr error
 	for dec.More() {
 		var it betorDumpItem
+		entries++
 		if err := dec.Decode(&it); err != nil {
-			return nil, fmt.Errorf("decode dump: %w", err)
+			if brokenJSON(err) {
+				return nil, fmt.Errorf("decode dump: %w", err)
+			}
+			// valid JSON with a field of another type: the decoder is already
+			// past it, so it costs this entry and not the whole catalog
+			bad++
+			badErr = err
+			continue
 		}
 		if it.MagnetURI == "" && it.MagnetXT == "" {
 			continue
@@ -497,7 +560,21 @@ func decodeBetorDump(r io.Reader, maxItems, maxFiles int) ([]betorDumpItem, erro
 	if _, err := dec.Token(); err != nil {
 		return nil, fmt.Errorf("decode dump: %w", err)
 	}
+	if bad > 0 {
+		if float64(bad) > float64(entries)*betorDumpMaxBadShare {
+			return nil, fmt.Errorf("decode dump: %d of %d entries unreadable: %w", bad, entries, badErr)
+		}
+		logging.Warn().Err(badErr).Int("bad", bad).Int("entries", entries).Msg("Betor dump entries skipped")
+	}
 	return items, nil
+}
+
+// brokenJSON reports whether the decoder can't go on after err: the text is not
+// JSON, it was cut, or reading it failed.
+func brokenJSON(err error) bool {
+	var typeErr *json.UnmarshalTypeError
+	var fieldErr *dumpFieldError
+	return !errors.As(err, &typeErr) && !errors.As(err, &fieldErr)
 }
 
 // betorDumpDocuments converts the dump into Meilisearch documents, one per

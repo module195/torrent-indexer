@@ -283,7 +283,7 @@ func (f *FlareSolverr) CreateSession() string {
 	defer resp.Body.Close()
 
 	var sessionResponse map[string]interface{}
-	err = json.NewDecoder(resp.Body).Decode(&sessionResponse)
+	err = json.NewDecoder(io.LimitReader(resp.Body, flaresolverrMaxBody)).Decode(&sessionResponse)
 	if err != nil {
 		return ""
 	}
@@ -321,7 +321,7 @@ func (f *FlareSolverr) ListSessions() ([]string, error) {
 	defer resp.Body.Close()
 
 	var sessionsResponse map[string]interface{}
-	err = json.NewDecoder(resp.Body).Decode(&sessionsResponse)
+	err = json.NewDecoder(io.LimitReader(resp.Body, flaresolverrMaxBody)).Decode(&sessionsResponse)
 	if err != nil {
 		return nil, err
 	}

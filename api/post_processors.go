@@ -115,6 +115,13 @@ func propagateIMDB(torrents []*schema.IndexedTorrent) {
 		}
 		return core + "|" + t.Year
 	}
+	// the same title can be linked with a locale or without the last slash
+	sameTitle := func(a, b string) bool {
+		if id := reIMDbIDInText.FindString(strings.ToLower(a)); id != "" {
+			return id == reIMDbIDInText.FindString(strings.ToLower(b))
+		}
+		return a == b
+	}
 	links := map[string]string{}
 	ambiguous := map[string]bool{}
 	for _, t := range torrents {
@@ -122,7 +129,7 @@ func propagateIMDB(torrents []*schema.IndexedTorrent) {
 		if k == "" || t.IMDB == "" {
 			continue
 		}
-		if prev, ok := links[k]; ok && prev != t.IMDB {
+		if prev, ok := links[k]; ok && !sameTitle(prev, t.IMDB) {
 			ambiguous[k] = true
 		}
 		links[k] = t.IMDB

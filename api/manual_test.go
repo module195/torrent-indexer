@@ -75,16 +75,11 @@ func TestManualClosedWithoutToken(t *testing.T) {
 }
 
 // With Redis: concurrent POSTs all land, the same magnet is stored once and
-// q filters the list. Skipped where no Redis runs (CI).
+// q filters the list.
 func TestManualConcurrentPosts(t *testing.T) {
 	t.Setenv("MANUAL_API_TOKEN", "segredo")
 	ctx := context.Background()
-	r := cache.NewRedis()
-	if err := r.SetWithExpiration(ctx, "test:ping", []byte("1"), time.Second); err != nil {
-		t.Skip("no Redis:", err)
-	}
-	_ = r.Del(ctx, manualTorrentsRedisKey)
-	t.Cleanup(func() { _ = r.Del(ctx, manualTorrentsRedisKey) })
+	r := testRedis(t)
 
 	hashes := make([]string, 6)
 	for k := range hashes {

@@ -752,12 +752,13 @@ func multiDeadline(v string) time.Duration {
 	if err != nil || ms <= 0 {
 		return multiDefaultDeadline
 	}
+	// compared in ms: a huge value overflows the Duration and came out as the minimum
+	if int64(ms) > multiMaxDeadline.Milliseconds() {
+		return multiMaxDeadline
+	}
 	d := time.Duration(ms) * time.Millisecond
 	if d < multiMinDeadline {
 		return multiMinDeadline
-	}
-	if d > multiMaxDeadline {
-		return multiMaxDeadline
 	}
 	return d
 }

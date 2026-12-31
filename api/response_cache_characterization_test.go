@@ -5,7 +5,6 @@ package handler
 // iguais, o X-Cache de cada um e o corpo devolvido.
 
 import (
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -21,15 +20,6 @@ var testMetricsOnce = sync.OnceValue(monitoring.NewMetrics)
 // newTestResponseCache guarda as respostas em memória: o CI não tem Redis.
 func newTestResponseCache() *ResponseCache {
 	return NewResponseCache(&Indexer{store: newMemStore(), metrics: testMetricsOnce()}, time.Minute)
-}
-
-func redisReachable() bool {
-	c, err := net.DialTimeout("tcp", "127.0.0.1:6379", 200*time.Millisecond)
-	if err != nil {
-		return false
-	}
-	c.Close()
-	return true
 }
 
 const cachedBody = `{"results":[{"title":"x"}],"count":1,"indexed_count":1}`

@@ -367,6 +367,7 @@ func fetchMoreBaixarApidoEntries(ctx context.Context, i *Indexer, term string, t
 		wg.Add(1)
 		go func(p int) {
 			defer wg.Done()
+			defer utils.RecoverAsError(nil, "baixarapido search page")
 			pageURL := baixarApidoSearchURL(baixarapido.URL, term, strconv.Itoa(p))
 			doc, err := getListingDocument(ctx, i, pageURL, baixarapido.URL)
 			if err != nil {
@@ -591,7 +592,10 @@ func fetchBaixarApidoPages(ctx context.Context, i *Indexer, links []string, dead
 			defer cancel()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			torrents, err := getTorrentsBaixarApido(pageCtx, i, link)
+			torrents, err := func() (_ []schema.IndexedTorrent, err error) {
+				defer utils.RecoverAsError(&err, "baixarapido page")
+				return getTorrentsBaixarApido(pageCtx, i, link)
+			}()
 			if err != nil {
 				logging.Error().Err(err).Str("link", link).Msg("Failed to get torrents")
 			}
@@ -650,6 +654,7 @@ func scrapeBaixarApidoSeeders(ctx context.Context, i *Indexer, torrents []schema
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
+			defer utils.RecoverAsError(nil, "baixarapido seeders")
 			if peer, seed, err := i.scrapePeers(ctx, t.InfoHash, t.Trackers); err == nil {
 				t.SeedCount = seed
 				t.LeechCount = peer
