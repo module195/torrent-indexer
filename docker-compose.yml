@@ -100,8 +100,16 @@ services:
     environment:
       - MEILI_NO_ANALYTICS=true
       - MEILI_MASTER_KEY=${MEILI_MASTER_KEY:?defina MEILI_MASTER_KEY}
+      # Uma cópia do índice por dia, num volume à parte (cada uma substitui a
+      # anterior). Se o meili-data se perder, o Meilisearch sobe com a cópia.
+      - MEILI_SCHEDULE_SNAPSHOT=86400
+      - MEILI_SNAPSHOT_DIR=/snapshots
+      - MEILI_IMPORT_SNAPSHOT=/snapshots/data.ms.snapshot
+      - MEILI_IGNORE_MISSING_SNAPSHOT=true
+      - MEILI_IGNORE_SNAPSHOT_IF_DB_EXISTS=true
     volumes:
       - meili-data:/meili_data
+      - meili-snapshots:/snapshots
     networks:
       - indexer
 
@@ -138,6 +146,7 @@ services:
 
 volumes:
   meili-data:
+  meili-snapshots:
   magnet-metadata-cache:
 
 networks:
