@@ -596,7 +596,7 @@ func TestScrapedIMDbIsFromSite(t *testing.T) {
 	m := newMemMeili(t)
 	i.search = m.search
 	w := httptest.NewRecorder()
-	i.HandlerTorrentFilmesHDsIndexer(w, httptest.NewRequest(http.MethodGet, "/indexers/torrentfilmeshds?nocache=1&q=origem"+time.Now().Format("150405.000000"), nil))
+	i.HandlerTorrentFilmesHDsIndexer(w, withBypassToken(t, httptest.NewRequest(http.MethodGet, "/indexers/torrentfilmeshds?nocache=1&q=origem"+time.Now().Format("150405.000000"), nil)))
 	if d := m.waitDoc(t, hash); d["imdb_id"] != "tt1234567" || d["imdb_src"] != "site" {
 		t.Errorf("torrentfilmeshds document = %v", d)
 	}

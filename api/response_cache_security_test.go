@@ -50,9 +50,32 @@ func TestResponseCacheWrapPassesCanonicalQuery(t *testing.T) {
 	}
 }
 
-// With RESPONSE_CACHE_BYPASS_TOKEN set, nocache / Cache-Control: no-cache only
-// skip the cache for callers that present the token.
-func TestWantsFreshRequiresBypassTokenWhenSet(t *testing.T) {
+// withBypassToken sets RESPONSE_CACHE_BYPASS_TOKEN and puts it in r, so that
+// nocache is honored.
+func withBypassToken(t *testing.T, r *http.Request) *http.Request {
+	t.Helper()
+	t.Setenv("RESPONSE_CACHE_BYPASS_TOKEN", "s3cr3t-test")
+	r.Header.Set("Authorization", "Bearer s3cr3t-test")
+	return r
+}
+
+// Without RESPONSE_CACHE_BYPASS_TOKEN nobody skips the cache, not even with an
+// empty token.
+func TestWantsFreshWithoutBypassToken(t *testing.T) {
+	t.Setenv("RESPONSE_CACHE_BYPASS_TOKEN", "")
+	for _, auth := range []string{"", "Bearer ", "Bearer x"} {
+		r := httptest.NewRequest(http.MethodGet, "/x?q=a&nocache=1", nil)
+		r.Header.Set("Cache-Control", "no-cache")
+		r.Header.Set("Authorization", auth)
+		if wantsFresh(r) || r.URL.RawQuery != "q=a" {
+			t.Errorf("auth %q: skipped the cache, or nocache not stripped (%q)", auth, r.URL.RawQuery)
+		}
+	}
+}
+
+// nocache / Cache-Control: no-cache only skip the cache for callers that
+// present the token.
+func TestWantsFreshRequiresBypassToken(t *testing.T) {
 	t.Setenv("RESPONSE_CACHE_BYPASS_TOKEN", "s3cr3t-test")
 	cases := []struct {
 		name, target, cacheControl, auth string

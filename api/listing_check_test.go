@@ -102,7 +102,7 @@ func Test_changedSiteTurnsUnhealthy(t *testing.T) {
 		for k := range unhealthyAfter {
 			w := httptest.NewRecorder()
 			q := time.Now().Format("150405.000000") + strings.Repeat("x", k)
-			route(w, httptest.NewRequest(http.MethodGet, "/indexers/torrentfilmeshds?nocache=1&q=mudou"+q, nil))
+			route(w, withBypassToken(t, httptest.NewRequest(http.MethodGet, "/indexers/torrentfilmeshds?nocache=1&q=mudou"+q, nil)))
 			wantStatus := http.StatusOK
 			if !c.healthy {
 				wantStatus = http.StatusInternalServerError

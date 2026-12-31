@@ -153,6 +153,7 @@ func main() {
 		FallbackTitleEnabled: os.Getenv("FALLBACK_TITLE_ENABLED") == "true",
 		TMDBReadToken:        strings.TrimSpace(os.Getenv("TMDB_API_READ_ACCESS_TOKEN")),
 		TMDBAPIKey:           strings.TrimSpace(os.Getenv("TMDB_API_KEY")),
+		OMDbAPIKey:           strings.TrimSpace(os.Getenv("OMDB_API_KEY")),
 	}
 
 	// Optional: load the betor catalog dump into Meilisearch on an interval.

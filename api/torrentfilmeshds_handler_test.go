@@ -121,7 +121,7 @@ func TestTorrentFilmesHDsBlockedPosts(t *testing.T) {
 
 			w := httptest.NewRecorder()
 			q := time.Now().Format("150405.000000")
-			i.HandlerTorrentFilmesHDsIndexer(w, httptest.NewRequest(http.MethodGet, "/indexers/torrentfilmeshds?nocache=1&q=bloqueio"+q, nil))
+			i.HandlerTorrentFilmesHDsIndexer(w, withBypassToken(t, httptest.NewRequest(http.MethodGet, "/indexers/torrentfilmeshds?nocache=1&q=bloqueio"+q, nil)))
 			wantStatus := http.StatusOK
 			if c.failed {
 				wantStatus = http.StatusInternalServerError
@@ -148,7 +148,7 @@ func TestTorrentFilmesHDsNoCache(t *testing.T) {
 	q := "nocache-" + time.Now().Format("150405.000000")
 	get := func(extra string) string {
 		w := httptest.NewRecorder()
-		i.HandlerTorrentFilmesHDsIndexer(w, httptest.NewRequest(http.MethodGet, "/indexers/torrentfilmeshds?q="+q+extra, nil))
+		i.HandlerTorrentFilmesHDsIndexer(w, withBypassToken(t, httptest.NewRequest(http.MethodGet, "/indexers/torrentfilmeshds?q="+q+extra, nil)))
 		return w.Header().Get("X-Cache")
 	}
 	if got := get(""); got != "MISS" {

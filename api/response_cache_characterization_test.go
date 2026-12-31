@@ -86,7 +86,7 @@ func TestResponseCacheKeyCanonicalization(t *testing.T) {
 	tag := time.Now().Format("150405.000000")
 	do := func(path string) string {
 		rec := httptest.NewRecorder()
-		h(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		h(rec, withBypassToken(t, httptest.NewRequest(http.MethodGet, path, nil)))
 		return rec.Header().Get("X-Cache")
 	}
 	if got := do("/indexers/caracterizacao?q=a-" + tag + "&season=1"); got != "MISS" {

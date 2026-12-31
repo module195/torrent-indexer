@@ -484,3 +484,43 @@ func Test_yearFits(t *testing.T) {
 		}
 	}
 }
+
+// The own OMDb key goes first, and only a refusal (401) moves to the public
+// one: it is no cure for a server that is down.
+func TestOMDbOwnKeyThenPublic(t *testing.T) {
+	const found = `{"Title":"Nosferatu","Year":"1922","imdbID":"tt0013442","Response":"True"}`
+	cases := []struct {
+		name, ownKey string
+		status       int // of the own key
+		wantKeys     []string
+		wantID       string
+	}{
+		{"no own key", "", 0, []string{omdbPublicKey}, "tt0013442"},
+		{"own key accepted", "own", http.StatusOK, []string{"own"}, "tt0013442"},
+		{"own key refused", "own", http.StatusUnauthorized, []string{"own", omdbPublicKey}, "tt0013442"},
+		{"OMDb down", "own", http.StatusBadGateway, []string{"own"}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var keys []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				key := r.URL.Query().Get("apikey")
+				keys = append(keys, key)
+				if key == "own" && c.status != http.StatusOK {
+					w.WriteHeader(c.status)
+					return
+				}
+				_, _ = w.Write([]byte(found))
+			}))
+			defer srv.Close()
+			old := omdbAPIURL
+			omdbAPIURL = srv.URL + "/"
+			defer func() { omdbAPIURL = old }()
+
+			id, err := IndexersConfig{OMDbAPIKey: c.ownKey}.lookupOMDb(context.Background(), imdbLookupQuery{title: "Nosferatu", year: "1922"})
+			if id != c.wantID || !slices.Equal(keys, c.wantKeys) || (err != nil) != (c.wantID == "") {
+				t.Errorf("id %q, keys %v, err %v; want %q, %v", id, keys, err, c.wantID, c.wantKeys)
+			}
+		})
+	}
+}

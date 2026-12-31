@@ -160,7 +160,7 @@ func (i *Indexer) lookupIMDBByTitle(ctx context.Context, title, year string, ser
 	if i.config.tmdbEnabled() {
 		apis = append(apis, api{"tmdb", i.config.lookupTMDB})
 	}
-	apis = append(apis, api{"omdb", lookupOMDb})
+	apis = append(apis, api{"omdb", i.config.lookupOMDb})
 	if series {
 		apis = append(apis, api{"tvmaze", lookupTVmaze})
 	}
@@ -208,8 +208,25 @@ func (q imdbLookupQuery) fits(period string) bool {
 // As funções lookup* devolvem o ID do IMDb, "" quando a API respondeu e não tem
 // o título, ou erro quando ela falhou.
 
-func lookupOMDb(ctx context.Context, q imdbLookupQuery) (string, error) {
-	params := url.Values{"t": {q.title}, "apikey": {"trilogy"}}
+// omdbPublicKey é uma chave conhecida, que não é nossa e pode parar sem aviso:
+// serve sem OMDB_API_KEY, ou quando o OMDb recusa a própria.
+const omdbPublicKey = "trilogy"
+
+// lookupOMDb usa a chave própria (OMDB_API_KEY) e só passa para a pública
+// quando o OMDb responde 401, que é chave inválida ou limite do dia atingido.
+func (c IndexersConfig) lookupOMDb(ctx context.Context, q imdbLookupQuery) (string, error) {
+	if c.OMDbAPIKey != "" {
+		id, err := lookupOMDbWithKey(ctx, q, c.OMDbAPIKey)
+		if !errors.Is(err, imdbAPIStatusError(http.StatusUnauthorized)) {
+			return id, err
+		}
+		logging.Warn().Msg("OMDb refused OMDB_API_KEY (invalid, or over its daily limit); using the public key")
+	}
+	return lookupOMDbWithKey(ctx, q, omdbPublicKey)
+}
+
+func lookupOMDbWithKey(ctx context.Context, q imdbLookupQuery, key string) (string, error) {
+	params := url.Values{"t": {q.title}, "apikey": {key}}
 	if q.series {
 		params.Set("type", "series")
 	} else {
