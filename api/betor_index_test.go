@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -536,6 +537,29 @@ func TestBetorDumpKeepsSiteIMDb(t *testing.T) {
 	})
 }
 
+// The sync takes back a wrong IMDb it gave before, and only that one.
+func TestBetorDumpClearsTheFilmIMDb(t *testing.T) {
+	hash := func(k int) string { return fmt.Sprintf("%040x", k) }
+	stored := func(k int, src any) map[string]any {
+		return map[string]any{"id": hash(k), "size": "1 GB", "imdb": "https://www.imdb.com/title/tt0090073/", "imdb_id": "tt0090073", "imdb_src": src}
+	}
+	entry := `{"imdb_id":"tt0090073","item_type":"movie","torrent_name":"Stick S02E0%d","magnet_uri":"magnet:?xt=urn:btih:%s"}`
+	url, _ := dumpServer(t, "["+fmt.Sprintf(entry, 1, hash(1))+","+fmt.Sprintf(entry, 2, hash(2))+","+fmt.Sprintf(entry, 3, hash(3))+"]", `"v1"`)
+	m := newMemMeili(t, stored(1, "betor"), stored(2, "site"), stored(3, nil))
+	s := &BetorDumpSync{URL: url, Search: m.search}
+	if sent, err := s.Run(context.Background()); err != nil || sent != 3 {
+		t.Fatalf("Run = %d, %v", sent, err)
+	}
+	if d := m.doc(hash(1)); d["imdb"] != nil || d["imdb_id"] != nil || d["imdb_src"] != nil || d["size"] != "1 GB" {
+		t.Errorf("from betor: %v", d)
+	}
+	for k, from := range map[int]string{2: "a site", 3: "an unknown source"} {
+		if d := m.doc(hash(k)); d["imdb_id"] != "tt0090073" {
+			t.Errorf("from %s: %v", from, d)
+		}
+	}
+}
+
 // The same torrent with its hash in base32 and in hex is one document.
 func TestBetorDumpBase32AndHexAreOneDocument(t *testing.T) {
 	const files = `"torrent_files":["a.mkv"],"inserted_at":"2026-12-27 15:43:29.274000"`
@@ -662,5 +686,47 @@ func Test_sourcesBetorDump(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// One item with no seeders in the catalog waits over half a second when no
+// tracker answers: one after the other, a page with 30 of them took 17 s.
+func TestBetorScrapeAsksTheTrackersAtTheSameTime(t *testing.T) {
+	const n = 30
+	var html strings.Builder
+	html.WriteString("<html><head><title>Lupin - Catálogo BeTor</title></head><body>")
+	for k := 1; k <= n; k++ {
+		fmt.Fprintf(&html, `<div class="item" data-torrent-name="Lupin S04E%02d" data-torrent-magnet-uri="magnet:?xt=urn:btih:%040x"></div>`, k, k)
+	}
+	html.WriteString("</body></html>")
+
+	var arrived atomic.Int32
+	all, gaveUp := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	old := trackerPeers
+	defer func() { trackerPeers = old }()
+	trackerPeers = func(context.Context, *cache.Redis, *monitoring.Metrics, string, []string) (int, int, error) {
+		if arrived.Add(1) == n {
+			close(all)
+		}
+		select {
+		case <-all:
+			return 1, 2, nil
+		case <-gaveUp:
+		case <-time.After(5 * time.Second):
+			once.Do(func() { close(gaveUp) })
+		}
+		return 0, 0, errors.New("the others did not come")
+	}
+
+	i, _ := newBetorTestIndexer(t, html.String(), newMemMeili(t), newMemStore(), false)
+	status, res := getBetor(t, i, "q=tt15239678")
+	if status != http.StatusOK || res.Count != n {
+		t.Fatalf("status %d, count %d, want %d", status, res.Count, n)
+	}
+	for k, r := range res.Results {
+		if r.SeedCount != 2 || !strings.HasPrefix(r.Title, fmt.Sprintf("Lupin S04E%02d", k+1)) {
+			t.Fatalf("result %d = %q with %d seeders: order or seeders lost", k, r.Title, r.SeedCount)
+		}
 	}
 }

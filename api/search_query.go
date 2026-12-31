@@ -76,7 +76,7 @@ func (q *SearchQuery) withText(text string) *SearchQuery {
 
 func minSimilarityParam(raw string) *float32 {
 	v, err := strconv.ParseFloat(raw, 32)
-	if err != nil || v < 0 || v > 1 {
+	if err != nil || !(v >= 0 && v <= 1) { // NaN fails every comparison
 		return nil
 	}
 	f := float32(v)

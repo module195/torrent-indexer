@@ -103,15 +103,16 @@ func (i *Indexer) HandlerBetorIndexer(w http.ResponseWriter, r *http.Request) {
 	}
 	expectedNorm := normalizeWords(expectedTitle)
 
-	var indexedTorrents []schema.IndexedTorrent
-	withMagnet := 0
-	for _, item := range items {
+	// at the same time: an item with no seeders in the catalog asks the
+	// trackers, over half a second each when nobody answers
+	parsed := buildEach(metadata.Label, items, func(_ int, item *goquery.Selection) (schema.IndexedTorrent, bool) {
 		ixt, err := parseBetorItem(ctx, i, item)
-		if err != nil || ixt.InfoHash == "" {
-			continue
-		}
-		withMagnet++
+		return ixt, err == nil && ixt.InfoHash != ""
+	})
+	withMagnet := len(parsed)
 
+	var indexedTorrents []schema.IndexedTorrent
+	for _, ixt := range parsed {
 		// Relevance filter: discard results that don't reasonably match the page title
 		// This removes polluted entries (Supergirl, O Diabo Veste Prada 2, etc.)
 		// that the catalog incorrectly associates with this IMDb ID.
@@ -226,6 +227,7 @@ func parseBetorItem(ctx context.Context, i *Indexer, item *goquery.Selection) (s
 
 	// Prefer the clean data-torrent-name from the catalog over the dirty magnet dn=
 	// The catalog name is already well-formed; magnet DisplayName usually has site prefixes and junk.
+	releaseName := torrentName // as the catalog has it, before the cleaning
 	var releaseTitle string
 	if torrentName != "" {
 		releaseTitle = torrentName
@@ -245,7 +247,10 @@ func parseBetorItem(ctx context.Context, i *Indexer, item *goquery.Selection) (s
 	year := extractBetorYear(torrentName, providerURL, item)
 
 	imdbLink := ""
-	if imdbID != "" {
+	itemType, _ := item.Attr("data-item-type")
+	// The catalog tags part of the seasons with the film of the same name.
+	wrongFilm := itemType == "movie" && reSeasonName.MatchString(releaseName)
+	if imdbID != "" && !wrongFilm {
 		imdbLink = "https://www.imdb.com/title/" + imdbID + "/"
 	}
 

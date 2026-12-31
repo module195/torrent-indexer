@@ -10,7 +10,7 @@ Indexador em Go 1.26 que raspa sites brasileiros de torrent e expõe JSON. É a 
 
 - Build: `go build ./...` · Rodar: `go run main.go` (porta 7006, métricas em 8081)
 - Testes: `go test -race -shuffle=on ./...` (é o que o CI roda). Um teste só: `go test -race -run 'Test_activeIndexersMatchIndexerNames' ./api/`
-- Lint: `GOTOOLCHAIN=go1.26.0 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.2 run` (mesma versão do CI; com o Go 1.27 ela acusa erros falsos de `typecheck`). O `make lint` está quebrado: instala a v1, que recusa o `.golangci.yml` no formato v2. O CI também falha se `go mod tidy` mudar algo: rode-o e commite o resultado
+- Lint: `GOTOOLCHAIN=go1.26.0 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.2 run` (mesma versão do CI; com o Go 1.27 ela acusa erros falsos de `typecheck`). O `make lint` roda o mesmo. O CI também falha se `go mod tidy` mudar algo: rode-o e commite o resultado
 - Stack completa: `MEILI_MASTER_KEY=... docker compose up -d --build` → http://localhost:8080 (indexer + Redis + Meilisearch; o FlareSolverr só sobe com `--profile flaresolverr`, porque nenhum indexer ativo precisa dele)
 
 ## Mapa do código

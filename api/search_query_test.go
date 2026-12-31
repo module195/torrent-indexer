@@ -34,7 +34,7 @@ func Test_searchQueryParamsAreInCacheKey(t *testing.T) {
 
 func Test_parseSearchQueryInvalidValues(t *testing.T) {
 	got := parseSearchQuery(context.Background(), url.Values{
-		"filter_results": {"x"}, "min_similarity": {"1.5"}, "limit": {"-3"}, "season": {"0"}, "episode": {"abc"}, "audio": {" , "}, "imdb": {"0903747"}, "year": {"abc"}, "sortBy": {"xpto"},
+		"filter_results": {"x"}, "min_similarity": {"NaN"}, "limit": {"-3"}, "season": {"0"}, "episode": {"abc"}, "audio": {" , "}, "imdb": {"0903747"}, "year": {"abc"}, "sortBy": {"xpto"},
 	})
 	want := &SearchQuery{ctx: context.Background(), IMDb: "tt0903747"}
 	if !reflect.DeepEqual(got, want) {

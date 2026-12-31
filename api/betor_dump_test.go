@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/PuerkitoBio/goquery"
 	"github.com/module195/torrent-indexer/schema"
 	meilisearch "github.com/module195/torrent-indexer/search"
 )
@@ -213,6 +215,96 @@ func TestDecodeBetorDumpLanguagesBounded(t *testing.T) {
 	for _, bad := range []string{`[{"magnet_xt":"x","languages":"pt"}]`, `[{"magnet_xt":"x","languages":[1]}]`, `[{"magnet_xt":"x","languages":[["pt"]]}]`} {
 		if _, err := decodeBetorDump(strings.NewReader(bad), 10, 5000); err == nil {
 			t.Errorf("decode(%s) must fail", bad)
+		}
+	}
+}
+
+// An empty dump is a broken file: recorded as a good sync, it would make
+// /indexers/betor answer empty from the index for hours.
+func TestBetorDumpEmptyIsNotASync(t *testing.T) {
+	for _, body := range []string{
+		`[]`,
+		`[{},{"torrent_name":"no magnet"}]`,
+		`[{"torrent_name":"x","magnet_uri":"junk"}]`,
+	} {
+		src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, body)
+		}))
+		store := newMemStore()
+		s := &BetorDumpSync{URL: src.URL, Interval: time.Hour, Store: store}
+		if _, err := s.Run(context.Background()); err == nil {
+			t.Errorf("%s: want an error", body)
+		}
+		if readBetorDumpRecord(context.Background(), store).indexed() {
+			t.Errorf("%s: recorded as a good sync", body)
+		}
+		src.Close()
+	}
+}
+
+// The catalog tags seasons with the film of the same name, and says so itself:
+// item_type is "movie" and the torrent name has a season.
+func TestBetorDumpSeasonsTaggedAsFilms(t *testing.T) {
+	entry := func(hash int, id, kind, name string) string {
+		return fmt.Sprintf(`{"imdb_id":%q,"item_type":%q,"torrent_name":%q,"magnet_uri":"magnet:?xt=urn:btih:%040x"}`, id, kind, name, hash)
+	}
+	items, err := decodeBetorDump(strings.NewReader("["+strings.Join([]string{
+		entry(1, "tt0000001", "movie", "Stick S02E03 WEB-DL 1080p"),
+		entry(2, "tt0000002", "tv", "Stick S02E04 WEB-DL 1080p"), // right first, wrong last
+		entry(2, "tt0000001", "movie", "Stick S02E04 WEB-DL 1080p"),
+		entry(3, "tt0000001", "movie", "Stick S02E05 WEB-DL 1080p"), // and the other way
+		entry(3, "tt0000002", "tv", "Stick S02E05 WEB-DL 1080p"),
+		entry(4, "tt0000001", "movie", "Stick 1988 DVDRip"), // the film itself
+		entry(5, "tt0000003", "movie", "Fool Night S01 1080p"),
+		entry(6, "tt0000003", "tv", "Fool Night S01 720p"), // the catalog also knows tt3 as a series
+		entry(7, "tt0000004", "tv", "Dark S01 1080p"),      // the same, series first
+		entry(8, "tt0000004", "movie", "Dark S02 1080p"),
+		entry(9, "tt0000001", "movie", "Stick 1080p"), // both links are the film's
+		entry(9, "tt0000001", "movie", "Stick S02E04 1080p"),
+		entry(10, "tt0000001", "movie", "Stick 1988 BluRay"), // not a season: the last entry wins
+		entry(10, "", "movie", "Stick 1988 BluRay"),
+	}, ",")+"]"), 100, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]any{}
+	for _, d := range betorDumpDocuments(items) {
+		got[strings.TrimLeft(d["id"].(string), "0")] = d["imdb_id"]
+	}
+	want := map[string]any{"1": nil, "2": "tt0000002", "3": "tt0000002", "4": "tt0000001", "5": "tt0000003", "6": "tt0000003",
+		"7": "tt0000004", "8": "tt0000004", "9": nil, "a": nil}
+	if !maps.Equal(got, want) {
+		t.Errorf("imdb = %v, want %v", got, want)
+	}
+}
+
+func Test_reSeasonName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"Stick.S02E05.1080p": true, "Silo S03 1080p": true, "Lost 1x02 HDTV": true, "Sobrenatural 2016 11ª Temporada Completa": true,
+		"100.Dias.1ªTemporada.2026": true, "Dark Temporada 2": true, "Dark 1° Temporada": true, "Dark.T01E02.720p": true, "The Blacklist S09": true,
+		"Stick 1988 DVDRip x264": false, "Apollo 13 1995 1080p": false, "Class of 2000 S2": false, "Filme 1920x1080": false, "10x10 2018 BluRay": false, "Baixa Temporada 2012": false, "Us 2019 DTS5.1": false,
+	} {
+		if reSeasonName.MatchString(name) != want {
+			t.Errorf("%q: want %v", name, want)
+		}
+	}
+}
+
+// The page of the site has the same wrong links as the dump.
+func Test_parseBetorItem_seasonTaggedAsFilm(t *testing.T) {
+	for _, c := range []struct{ kind, name, want string }{
+		{"movie", "Stick S02E03 WEB-DL 1080p", ""},
+		{"tv", "Stick S02E03 WEB-DL 1080p", "https://www.imdb.com/title/tt0000001/"},
+		{"movie", "Stick 1988 DVDRip", "https://www.imdb.com/title/tt0000001/"},
+	} {
+		doc, err := goquery.NewDocumentFromReader(strings.NewReader(fmt.Sprintf(
+			`<div data-torrent-name=%q data-item-type=%q data-item-imdb-id="tt0000001" data-torrent-num-seeds="1" data-torrent-magnet-uri="magnet:?xt=urn:btih:%040x"></div>`, c.name, c.kind, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := parseBetorItem(context.Background(), &Indexer{}, doc.Find("div"))
+		if err != nil || got.IMDB != c.want {
+			t.Errorf("%s %s: imdb = %q, %v; want %q", c.kind, c.name, got.IMDB, err, c.want)
 		}
 	}
 }

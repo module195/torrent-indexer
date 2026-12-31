@@ -5,6 +5,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
+
+	"github.com/module195/torrent-indexer/monitoring"
 )
 
 // S-03 (auditoria de segurança 2026-11-09): parâmetros que nenhum handler lê
@@ -102,5 +105,31 @@ func TestWantsFreshRequiresBypassToken(t *testing.T) {
 		if r.URL.RawQuery != "q=a" {
 			t.Errorf("%s: nocache not stripped: %q", c.name, r.URL.RawQuery)
 		}
+	}
+}
+
+// Only GET went through the cache: any other method ran the handler again on
+// every request, which is what RESPONSE_CACHE_BYPASS_TOKEN keeps anonymous
+// callers from doing with nocache=1.
+func Test_responseCache_otherMethodsDoNotSkipTheCache(t *testing.T) {
+	runs := 0
+	rc := &ResponseCache{store: newMemStore(), indexer: &Indexer{metrics: monitoring.NewMetrics()}, ttl: time.Minute}
+	h := rc.Wrap("betor", func(w http.ResponseWriter, r *http.Request) {
+		runs++
+		if r.Method != http.MethodGet {
+			t.Errorf("handler got method %s", r.Method)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"results":[{}],"count":1,"indexed_count":1}`))
+	})
+	for _, method := range []string{"GET", "POST", "HEAD", "PUT", "DELETE"} {
+		rec := httptest.NewRecorder()
+		h(rec, httptest.NewRequest(method, "/indexers/betor?q=lupin&lixo="+method, nil))
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: status %d", method, rec.Code)
+		}
+	}
+	if runs != 1 {
+		t.Errorf("handler ran %d times, want 1", runs)
 	}
 }

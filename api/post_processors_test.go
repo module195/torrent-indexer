@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/module195/torrent-indexer/schema"
@@ -609,5 +610,24 @@ func Test_DedupByInfoHashKeepsFiles(t *testing.T) {
 	})
 	if !slices.Equal(got[0].Files, other) {
 		t.Fatalf("files = %v, want the first copy's %v", got[0].Files, other)
+	}
+}
+
+// Two sites list the same torrent and each one knows a different part of it.
+func Test_DedupByInfoHashFillsWhatIsMissing(t *testing.T) {
+	const hash = "dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c"
+	full := schema.IndexedTorrent{
+		InfoHash: hash, Title: "b", OriginalTitle: "ob", Size: "2 GB", Year: "2020",
+		IMDB: "https://www.imdb.com/title/tt0000002/", Details: "https://b.example/", MagnetLink: "magnet:?b",
+		Date: time.Unix(1, 0),
+	}
+	got := DedupByInfoHash(nil, nil, []schema.IndexedTorrent{{InfoHash: hash}, full})[0]
+	if got.Title != full.Title || got.OriginalTitle != full.OriginalTitle || got.Size != full.Size || got.Year != full.Year ||
+		got.IMDB != full.IMDB || got.Details != full.Details || got.MagnetLink != full.MagnetLink || !got.Date.Equal(full.Date) {
+		t.Errorf("missing fields not filled: %+v", got)
+	}
+	got = DedupByInfoHash(nil, nil, []schema.IndexedTorrent{{InfoHash: hash, IMDB: "https://www.imdb.com/title/tt0000001/", Year: "2019"}, full})[0]
+	if got.IMDB != "https://www.imdb.com/title/tt0000001/" || got.Year != "2019" {
+		t.Errorf("the first copy's own fields must stay: %+v", got)
 	}
 }

@@ -5,9 +5,7 @@
 
 This is a simple torrent indexer that can be used to index torrents from HTML pages. It is written in Golang and uses Redis as a cache.
 
-## Test it
-
-Visit [https://torrent-indexer.darklyn.org/](https://torrent-indexer.darklyn.org/) to test it.
+This is a fork of [felipemarinho97/torrent-indexer](https://github.com/felipemarinho97/torrent-indexer), with its own list of sites and the API that [guindex](https://github.com/module195/guindex) uses. The Discord and Sponsor links above are the original author's.
 
 ## Supported sites
 
@@ -39,9 +37,15 @@ To see which version an image has, run `docker compose exec torrent-indexer /app
 
 The server will be available at [http://localhost:8080/](http://localhost:8080/).
 
+### Backup of the index
+
+The `meilisearch` service copies its index to the `meili-snapshots` volume every 6 hours; each copy replaces the one before, and a restart starts the count again. If the `meili-data` volume is lost or deleted, the service starts from the last copy by itself (don't stop it during that first start: a half-restored index is kept as if it were whole). The betor catalog catches up with what changed since the copy within 24 hours. Without it only the betor catalog comes back on its own: what the scrapers found returns as people search again. The two volumes live on the same machine, so copy `meili-snapshots` elsewhere to survive the loss of the server.
+
+If you run Meilisearch another way (Easypanel, for example), set the same five `MEILI_*SNAPSHOT*` variables of `docker-compose.yml` and mount a volume on `/snapshots`.
+
 ### Updating Meilisearch
 
-Meilisearch doesn't start on a database written by another version, so an image bump in `docker-compose.yml` needs one extra step on a server that already has data. Back up the `meili-data` volume first (the upgrade can't be undone), then start the new image once with `MEILI_UPGRADE_DB=true` in the `meilisearch` service's `environment`, and remove the variable when `docker compose logs meilisearch` shows it is up. Without a backup worth keeping, deleting the volume also works: the betor dump and the next searches fill the index again. The indexer notices at the next sync (or restart) that the dump is gone and sends it again.
+Meilisearch doesn't start on a database written by another version, so an image bump in `docker-compose.yml` needs one extra step on a server that already has data. Back up the `meili-data` volume first (the upgrade can't be undone), then start the new image once with `MEILI_UPGRADE_DB=true` in the `meilisearch` service's `environment`, and remove the variable when `docker compose logs meilisearch` shows it is up. Copies of the older version are only sure to restore on that version. Without a backup worth keeping, deleting `meili-data` and `meili-snapshots` also works: the betor dump and the next searches fill the index again. The indexer notices at the next sync (or restart) that the dump is gone and sends it again.
 
 ## Configuration
 
@@ -56,7 +60,7 @@ You can configure the server using the following environment variables:
 - `FLARESOLVERR_ADDRESS`: (optional) The address of the FlareSolverr instance. Default: `N/A`
   Without it (or when it can't be reached), a page that needs it (the plain client failed, or the site answered with a Cloudflare challenge) makes the indexer answer HTTP 500, which counts as a failure in `/sources?v=2`; before 2026-12 it answered an empty list.
 - `FLARESOLVERR_TIMEOUT_SECONDS`: (optional) Timeout for flaresolverr requests. Default: `30`
-- `FLARESOLVERR_POOL_SIZE`: (optional) Number of FlareSolverr sessions in the pool. Default: `5`
+- `FLARESOLVERR_POOL_SIZE`: (optional) Number of FlareSolverr sessions in the pool. Default: `5`, at most `100`
   After a solve that returns `cf_clearance`, the plain client reuses that cookie and the solver's user agent for the other pages of the same host, for up to 25 minutes (or the cookie's expiry), so a challenged site costs about one solve per host instead of one per page. If the site still answers with a challenge, the clearance is dropped and reuse stops for that host for 30 minutes (for example when the solver leaves through another IP, since `cf_clearance` is bound to it).
 - `FLARESOLVERR_HEALTHCHECK_SECONDS`: (optional) Interval to verify pooled FlareSolverr sessions and recreate the ones lost after a FlareSolverr restart. Default: `N/A` (disabled)
 - `FLARESOLVERR_SESSIONS`: (optional) `true`/`false` forces whether the solver supports `sessions.*`. By default it is detected from `GET /`: FlareSolverr uses a pool of sessions; Byparr (which only speaks `request.get`) gets `FLARESOLVERR_POOL_SIZE` concurrency slots and is never sent `sessions.*`. Default: `N/A` (auto)
@@ -78,7 +82,7 @@ You can configure the server using the following environment variables:
 - `MEILISEARCH_ADDRESS`: (optional) The address of the MeiliSearch instance. Default: `N/A`
 - `MEILISEARCH_KEY`: (optional) The API key of the MeiliSearch instance. With the betor dump on, a key other than the master key also needs the actions `documents.get` and `tasks.get`. Default: `N/A`
 - `BETOR_DUMP`: (optional) `true` or `false` to turn the betor dump sync on or off without touching `BETOR_DUMP_URL`. `false` keeps it off even when `BETOR_DUMP_URL` is set; `true` turns it on and uses `https://catalogo-data.betor.top/items.json` when `BETOR_DUMP_URL` is empty. Needs `MEILISEARCH_ADDRESS`. Default: `N/A` (on when `BETOR_DUMP_URL` is set)
-- `BETOR_DUMP_URL`: (optional) URL of the betor catalog dump (e.g. `https://catalogo-data.betor.top/items.json`). When set, together with `MEILISEARCH_ADDRESS`, the indexer loads the whole catalog into Meilisearch at start and then on every interval, and `/indexers/betor?q=tt...` answers from it instead of the site (see "API for aggregating clients"). The route starts using a load only after Meilisearch finished indexing it (a load it does not finish in 10 minutes counts as failed). An unchanged file (same `ETag`) is not sent again, except once every 24 hours. Documents are upserted (PUT), so fields a scraper stored for the same hash and the dump doesn't have are kept (`files` and `date` come from the dump when it has them), and so is an IMDb link that came from another site (`imdb_src: site` in the document); base32 hashes become lowercase hex; a torrent whose name does not match the other names of its IMDb ID keeps its document but loses the IMDb link. A Redis lock keeps several replicas from running it at once, and a replica skips it when another finished one less than half an interval ago. An entry the indexer can't read is skipped; with more than 5% of them the load fails. Default: `N/A` (disabled)
+- `BETOR_DUMP_URL`: (optional) URL of the betor catalog dump (e.g. `https://catalogo-data.betor.top/items.json`). When set, together with `MEILISEARCH_ADDRESS`, the indexer loads the whole catalog into Meilisearch at start and then on every interval, and `/indexers/betor?q=tt...` answers from it instead of the site (see "API for aggregating clients"). The route starts using a load only after Meilisearch finished indexing it (a load it does not finish in 10 minutes counts as failed). An unchanged file (same `ETag`) is not sent again, except once every 24 hours. Documents are upserted (PUT), so fields a scraper stored for the same hash and the dump doesn't have are kept (`files` and `date` come from the dump when it has them), and so is an IMDb link that came from another site (`imdb_src: site` in the document); base32 hashes become lowercase hex; a torrent whose name does not match the other names of its IMDb ID keeps its document but loses the IMDb link. So does a season or episode the catalog tags with a film (`item_type`: `movie`); when another entry of the same torrent has its series, that link is used. A Redis lock keeps several replicas from running it at once, and a replica skips it when another finished one less than half an interval ago. An entry the indexer can't read is skipped; with more than 5% of them the load fails. Default: `N/A` (disabled)
 - `BETOR_DUMP_INTERVAL`: (optional) How often to reload `BETOR_DUMP_URL`, in duration format (minimum `1m`). Default: `2h` (`8h` before 2026-12). A failed load is retried after 1, 2 and 5 minutes before waiting for the next interval, and one that found another replica running tries again after 5 minutes
 - `REDIS_HOST`: (optional) The address of the Redis instance. Default: `localhost`
 - `REDIS_PASSWORD`: (optional) The password of the Redis instance. Default: `N/A`
@@ -96,7 +100,8 @@ You can configure the server using the following environment variables:
 - `MAGNET_METADATA_API_TIMEOUT_SECONDS`: (optional) The timeout for the magnet metadata API requests in seconds. Default: `50` (the API gives each magnet 45 s)
 - `MAGNET_METADATA_API_CONCURRENCY`: (optional) How many magnets are looked up at once. Default: `8`
   The lookups run in the background: a search answers with the metadata already stored in Redis (kept for 7 days) and queues what is missing, so the first search for a title may come without some `size` and `files`, and the ones after it (once the response cache expires) have them. The result also goes to the torrent's Meilisearch document. A magnet the network has no answer for is asked again after 1 hour.
-- `INDEXER_<NAME>_URL`: (optional) Set a custom URL for the indexer. Where the "NAME" will be always uppercase indexer key with underscores. ex: `INDEXER_DODO_FILMES_URL=https://my-proxied-dodo-url.org`
+- `INDEXER_<NAME>_URL`: (optional) Set a custom URL for the indexer. Where the "NAME" will be always uppercase indexer key with underscores. ex: `INDEXER_REDE_TORRENT_URL=https://my-proxied-site.org`. The names are `BETOR`, `BLUDV_RU`, `REDE_TORRENT`, `STARCK_FILMES`, `TORRENTFILMESHDS`, `TORRENT_DOS_FILMES` and `BAIXARAPIDO`
+- `INDEXER_BAIXARAPIDO_BUDGET_MS`: (optional) How long, in milliseconds, one `baixarapido` request may spend opening the pages of the posts; what is ready by then is returned. Default: `7000`
 
 ## API for aggregating clients (e.g. guindex)
 
@@ -106,9 +111,9 @@ These additions are optional: existing routes and their JSON are unchanged, exce
 - **`Server-Timing` header** (since 2026-12) on an `X-Cache: MISS` of `/indexers/<name>`: where the run spent its time, in ms, e.g. `listing;dur=412, pages;dur=1630, post;dur=35, page_max;dur=900, imdb_max;dur=0, peers_max;dur=700`. `listing` (search page read), `pages` (title pages, IMDb lookups and seeders) and `post` (filters, sort and JSON) add up to the whole run; `page_max`, `imdb_max` and `peers_max` are the slowest title page, IMDb lookup and seeders query, which run at once inside `pages` (0: none ran; `baixarapido` leaves out the pages it gave up on when its time ran out). It is absent in `HIT`, `SHARED` and `BYPASS`, from `torrentfilmeshds`, from `betor` when it answers from the dump and when the listing couldn't be read.
 - **Query length**: every route answers `400` with `{"error": "q longer than 512 bytes"}` when any `q` is longer than 512 bytes, before the indexer runs.
 - **Unknown indexer** (since 2026-12): `/indexers/<name>` with a name that isn't in `indexer_names` (a typo, or an indexer that was turned off) answers `404` with `{"error": "unknown indexer ..."}`. It used to answer `200` with the payload of `/`. In `/indexers/multi` an unknown name is still a `skipped` call.
-- **Invalid values** (since 2026-12, the same on `/indexers/<name>`, `/indexers/multi` and `/search`): a parameter that can't be read (`limit=abc`, `season=0`, `year=abc`, `min_similarity=7`, an unknown `sortBy`) is ignored, as if it weren't there. A well-formed filter that matches nothing (`audio=klingon`) answers an empty list. `/search` without a valid `limit` returns up to 200. Every error body is JSON, `{"error": "..."}`.
+- **Invalid values** (since 2026-12, the same on `/indexers/<name>`, `/indexers/multi` and `/search`): a parameter that can't be read (`limit=abc`, `season=0`, `year=abc`, `min_similarity=7` or `NaN`, an unknown `sortBy`) is ignored, as if it weren't there. A well-formed filter that matches nothing (`audio=klingon`) answers an empty list. `/search` without a valid `limit` returns up to 200. Every error body is JSON, `{"error": "..."}`.
 - **`audio=eng` and "Dual Áudio"** (since 2026-12): a release named Dual whose page lists only Portuguese passes `audio=eng` too, because the other track is almost always the English original. Its `audio` field still has just what the source gave.
-- **Cache bypass**: add `nocache=1` to an `/indexers/<name>` (or `/indexers/multi`) request, or send `Cache-Control: no-cache`, to skip the cached response and run the indexer again; the fresh result replaces the cached one. `nocache` is not part of the cache key. It skips only the response cache (for `torrentfilmeshds`, its own result cache), not the page cache of `SHORT_LIVED_CACHE_EXPIRATION`. It needs `Authorization: Bearer <RESPONSE_CACHE_BYPASS_TOKEN>`: without the header, or with the variable unset, the parameter is ignored and the cached response is served.
+- **Cache bypass**: add `nocache=1` to an `/indexers/<name>` (or `/indexers/multi`) request, or send `Cache-Control: no-cache`, to skip the cached response and run the indexer again; the fresh result replaces the cached one. `nocache` is not part of the cache key. It skips only the response cache (for `torrentfilmeshds`, its own result cache), not the page cache of `SHORT_LIVED_CACHE_EXPIRATION`. It needs `Authorization: Bearer <RESPONSE_CACHE_BYPASS_TOKEN>`: without the header, or with the variable unset, the parameter is ignored and the cached response is served. On `/indexers/<name>` any method (`POST`, `HEAD`...) goes through the same cache; `/indexers/multi` accepts only `GET`.
 - **`build` in `/sources`** (and `/`): `revision` (commit, 7 characters; a plain `go build` adds `-dirty` when the tree has local changes), `version` (release tag; `unknown` in an image built from the `Dockerfile`) and, since 2026-12, `time` (RFC 3339, UTC, when it was built; `unknown` in a plain `go build`).
 - **`GET /sources?v=2`**: the same payload as `/sources` (including `indexer_names`) plus:
   - `api_version`: `2`
@@ -293,26 +298,6 @@ search:
 ```
 
 
-## Mirrors
+# Public instance
 
-- N/A
-
-### Community Mirrors
-
-If you're running a public instance of torrent-indexer and would like to share it with the community, please open a **Merge Request** adding your instance to this list!
-
-**Requirements for community mirrors:**
-- Must be publicly accessible
-- Should have reasonable uptime
-- Include geographic location information
-- Provide contact information for maintenance issues
-
-# Warning
-
-The instance running at [https://torrent-indexer.darklyn.org/](https://torrent-indexer.darklyn.org/) is my personal instance and it is not guaranteed to be up all the time. Also, for better availability, I recommend deploying your own instance because the Cloudflare protection may block requests from indexed sites if too many requests are made in a short period of time from the same IP.
-
-If I notice that the instance is being used a lot, I may block requests from Jackett/Prowlarr to avoid overloading the server. I can also redirect your requests to a fake instance without prior notice. Consider yourself warned.
-
-## If you cannot self-host
-
-**If you really need to use my [instance](https://torrent-indexer.darklyn.org) continuously without the risk of being IP blocked, please subscribe to my [GitHub Sponsors](https://github.com/sponsors/felipemarinho97) (any tier) and let me know about your support ❤️ via [Discord](https://discord.gg/7wqNywmpQW).**
+This fork has no public instance: deploy your own. The original project runs one at [torrent-indexer.darklyn.org](https://torrent-indexer.darklyn.org/), with other indexers and its author's own rules of use, described in [its README](https://github.com/felipemarinho97/torrent-indexer#readme).

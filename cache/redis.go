@@ -9,10 +9,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const (
-	DefaultExpiration      = 24 * time.Hour
-	IndexerComandoTorrents = "indexer:comando_torrents"
-)
+const DefaultExpiration = 24 * time.Hour
 
 type Redis struct {
 	client            *redis.Client
