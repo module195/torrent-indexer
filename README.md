@@ -94,7 +94,8 @@ You can configure the server using the following environment variables:
 - `MAGNET_METADATA_API_TIMEOUT_SECONDS`: (optional) The timeout for the magnet metadata API requests in seconds. Default: `50` (the API gives each magnet 45 s)
 - `MAGNET_METADATA_API_CONCURRENCY`: (optional) How many magnets are looked up at once. Default: `8`
   The lookups run in the background: a search answers with the metadata already stored in Redis (kept for 7 days) and queues what is missing, so the first search for a title may come without some `size` and `files`, and the ones after it (once the response cache expires) have them. The result also goes to the torrent's Meilisearch document. A magnet the network has no answer for is asked again after 1 hour.
-- `INDEXER_<NAME>_URL`: (optional) Set a custom URL for the indexer. Where the "NAME" will be always uppercase indexer key with underscores. ex: `INDEXER_DODO_FILMES_URL=https://my-proxied-dodo-url.org`
+- `INDEXER_<NAME>_URL`: (optional) Set a custom URL for the indexer. Where the "NAME" will be always uppercase indexer key with underscores. ex: `INDEXER_REDE_TORRENT_URL=https://my-proxied-site.org`. The names are `BETOR`, `BLUDV_RU`, `REDE_TORRENT`, `STARCK_FILMES`, `TORRENTFILMESHDS`, `TORRENT_DOS_FILMES` and `BAIXARAPIDO`
+- `INDEXER_BAIXARAPIDO_BUDGET_MS`: (optional) How long, in milliseconds, one `baixarapido` request may spend opening the pages of the posts; what is ready by then is returned. Default: `7000`
 
 ## API for aggregating clients (e.g. guindex)
 
