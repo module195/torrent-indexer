@@ -39,13 +39,13 @@ The server will be available at [http://localhost:8080/](http://localhost:8080/)
 
 ### Backup of the index
 
-The `meilisearch` service copies its index once a day to the `meili-snapshots` volume; each copy replaces the one before. If the `meili-data` volume is lost or deleted, the service starts from the last copy by itself. Without it only the betor catalog comes back on its own: what the scrapers found returns as people search again. The two volumes live on the same machine, so copy `meili-snapshots` elsewhere to survive the loss of the server.
+The `meilisearch` service copies its index to the `meili-snapshots` volume every 6 hours; each copy replaces the one before, and a restart starts the count again. If the `meili-data` volume is lost or deleted, the service starts from the last copy by itself (don't stop it during that first start: a half-restored index is kept as if it were whole). The betor catalog catches up with what changed since the copy within 24 hours. Without it only the betor catalog comes back on its own: what the scrapers found returns as people search again. The two volumes live on the same machine, so copy `meili-snapshots` elsewhere to survive the loss of the server.
 
 If you run Meilisearch another way (Easypanel, for example), set the same five `MEILI_*SNAPSHOT*` variables of `docker-compose.yml` and mount a volume on `/snapshots`.
 
 ### Updating Meilisearch
 
-Meilisearch doesn't start on a database written by another version, so an image bump in `docker-compose.yml` needs one extra step on a server that already has data. Back up the `meili-data` volume first (the upgrade can't be undone), then start the new image once with `MEILI_UPGRADE_DB=true` in the `meilisearch` service's `environment`, and remove the variable when `docker compose logs meilisearch` shows it is up. A copy made by another version can't be restored. Without a backup worth keeping, deleting `meili-data` and `meili-snapshots` also works: the betor dump and the next searches fill the index again. The indexer notices at the next sync (or restart) that the dump is gone and sends it again.
+Meilisearch doesn't start on a database written by another version, so an image bump in `docker-compose.yml` needs one extra step on a server that already has data. Back up the `meili-data` volume first (the upgrade can't be undone), then start the new image once with `MEILI_UPGRADE_DB=true` in the `meilisearch` service's `environment`, and remove the variable when `docker compose logs meilisearch` shows it is up. Copies of the older version are only sure to restore on that version. Without a backup worth keeping, deleting `meili-data` and `meili-snapshots` also works: the betor dump and the next searches fill the index again. The indexer notices at the next sync (or restart) that the dump is gone and sends it again.
 
 ## Configuration
 

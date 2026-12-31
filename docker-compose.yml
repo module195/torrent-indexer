@@ -100,9 +100,9 @@ services:
     environment:
       - MEILI_NO_ANALYTICS=true
       - MEILI_MASTER_KEY=${MEILI_MASTER_KEY:?defina MEILI_MASTER_KEY}
-      # Uma cópia do índice por dia, num volume à parte (cada uma substitui a
-      # anterior). Se o meili-data se perder, o Meilisearch sobe com a cópia.
-      - MEILI_SCHEDULE_SNAPSHOT=86400
+      # Uma cópia do índice a cada 6 horas, num volume à parte (cada uma
+      # substitui a anterior; reiniciar o serviço recomeça a contagem). Se o meili-data se perder, o Meilisearch sobe com a cópia.
+      - MEILI_SCHEDULE_SNAPSHOT=21600
       - MEILI_SNAPSHOT_DIR=/snapshots
       - MEILI_IMPORT_SNAPSHOT=/snapshots/data.ms.snapshot
       - MEILI_IGNORE_MISSING_SNAPSHOT=true

@@ -25,7 +25,7 @@ const (
 	// betorDumpFormat is the version of the documents the sync writes. Raise it
 	// when they change: the next sync then sends everything again, and until
 	// it ends /indexers/betor scrapes the site.
-	betorDumpFormat = 2
+	betorDumpFormat = 3
 	// The lock of the older binaries ("...:v2") stayed for half the interval
 	// after a sync. A new key keeps the one they left from skipping the first.
 	betorDumpLockKey   = "betor-dump:lock:v3"
@@ -596,27 +596,31 @@ func betorDumpDocuments(items []betorDumpItem) []map[string]any {
 	common := betorDumpCommonWords(items)
 	films := betorDumpFilms(items)
 	pos := make(map[string]int, len(items))
+	fromFilm := map[string]bool{} // hashes whose document has the link of a film
 	docs := make([]map[string]any, 0, len(items))
 	for _, it := range items {
 		t, ok := betorDumpTorrent(it, common)
 		if !ok {
 			continue
 		}
-		wrongFilm := films[it.imdbID()] && reSeasonName.MatchString(it.TorrentName)
+		film := films[it.imdbID()]
+		wrongFilm := film && reSeasonName.MatchString(it.TorrentName)
 		if wrongFilm {
 			t.IMDB = "" // a season tagged with the film of the same name
 		}
 		doc := compactTorrentDocument(t, imdbSourceBetor)
 		doc["betor_dump"] = true
 		if i, seen := pos[t.InfoHash]; seen {
-			if wrongFilm {
-				// the same torrent in another post, with its IMDb link
+			if wrongFilm && !fromFilm[t.InfoHash] {
+				// the same torrent in another post, with the link of the series
 				copyIMDb(doc, docs[i])
 			}
+			fromFilm[t.InfoHash] = film && !wrongFilm
 			docs[i] = doc
 			continue
 		}
 		pos[t.InfoHash] = len(docs)
+		fromFilm[t.InfoHash] = film && !wrongFilm
 		docs = append(docs, doc)
 	}
 	return docs
@@ -634,8 +638,9 @@ func copyIMDb(dst, src map[string]any) {
 }
 
 // reSeasonName matches a torrent name that says a season or an episode:
-// "S01E02", "S01", "1x02", "1ª Temporada", "Temporada 1".
-var reSeasonName = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:s\d{1,2}[ ._-]?e\d{1,3}|s\d{2}(?:[^a-z0-9]|$)|\d{1,2}x\d{2}(?:[^a-z0-9]|$)|\d{1,2}\s*[ªaº]?[ ._]*temporada|temporada[ ._]*\d)`)
+// "S01E02", "S01", "1x02", "1ª Temporada", "Temporada 1". Not "Baixa Temporada
+// 2012" nor "10x10", which are films.
+var reSeasonName = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:[st]\d{1,2}[ ._-]?e\d{1,3}|s\d{2}(?:[^a-z0-9]|$)|\dx\d{2}(?:[^a-z0-9]|$)|\d{1,2}\s*[ªaº°]?[ ._]*temporada|temporada[ ._]*\d{1,2}(?:[^0-9]|$))`)
 
 // betorDumpFilms returns the IMDb IDs the catalog has only as a film. One it
 // also has as a series is a slip of the catalog's type, not of its ID.

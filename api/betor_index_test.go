@@ -544,17 +544,19 @@ func TestBetorDumpClearsTheFilmIMDb(t *testing.T) {
 		return map[string]any{"id": hash(k), "size": "1 GB", "imdb": "https://www.imdb.com/title/tt0090073/", "imdb_id": "tt0090073", "imdb_src": src}
 	}
 	entry := `{"imdb_id":"tt0090073","item_type":"movie","torrent_name":"Stick S02E0%d","magnet_uri":"magnet:?xt=urn:btih:%s"}`
-	url, _ := dumpServer(t, "["+fmt.Sprintf(entry, 1, hash(1))+","+fmt.Sprintf(entry, 2, hash(2))+"]", `"v1"`)
-	m := newMemMeili(t, stored(1, "betor"), stored(2, "site"))
+	url, _ := dumpServer(t, "["+fmt.Sprintf(entry, 1, hash(1))+","+fmt.Sprintf(entry, 2, hash(2))+","+fmt.Sprintf(entry, 3, hash(3))+"]", `"v1"`)
+	m := newMemMeili(t, stored(1, "betor"), stored(2, "site"), stored(3, nil))
 	s := &BetorDumpSync{URL: url, Search: m.search}
-	if sent, err := s.Run(context.Background()); err != nil || sent != 2 {
+	if sent, err := s.Run(context.Background()); err != nil || sent != 3 {
 		t.Fatalf("Run = %d, %v", sent, err)
 	}
 	if d := m.doc(hash(1)); d["imdb"] != nil || d["imdb_id"] != nil || d["imdb_src"] != nil || d["size"] != "1 GB" {
 		t.Errorf("from betor: %v", d)
 	}
-	if d := m.doc(hash(2)); d["imdb_id"] != "tt0090073" {
-		t.Errorf("from a site: %v", d)
+	for k, from := range map[int]string{2: "a site", 3: "an unknown source"} {
+		if d := m.doc(hash(k)); d["imdb_id"] != "tt0090073" {
+			t.Errorf("from %s: %v", from, d)
+		}
 	}
 }
 

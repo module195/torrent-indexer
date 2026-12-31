@@ -227,6 +227,7 @@ func parseBetorItem(ctx context.Context, i *Indexer, item *goquery.Selection) (s
 
 	// Prefer the clean data-torrent-name from the catalog over the dirty magnet dn=
 	// The catalog name is already well-formed; magnet DisplayName usually has site prefixes and junk.
+	releaseName := torrentName // as the catalog has it, before the cleaning
 	var releaseTitle string
 	if torrentName != "" {
 		releaseTitle = torrentName
@@ -246,7 +247,10 @@ func parseBetorItem(ctx context.Context, i *Indexer, item *goquery.Selection) (s
 	year := extractBetorYear(torrentName, providerURL, item)
 
 	imdbLink := ""
-	if imdbID != "" {
+	itemType, _ := item.Attr("data-item-type")
+	// The catalog tags part of the seasons with the film of the same name.
+	wrongFilm := itemType == "movie" && reSeasonName.MatchString(releaseName)
+	if imdbID != "" && !wrongFilm {
 		imdbLink = "https://www.imdb.com/title/" + imdbID + "/"
 	}
 
