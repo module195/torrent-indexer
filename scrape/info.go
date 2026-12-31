@@ -89,7 +89,8 @@ func newSemaphore(n int) chan struct{} {
 	if n <= 0 {
 		return nil
 	}
-	return make(chan struct{}, n)
+	// makechan panics on a huge size; past 1M there is no limit in practice
+	return make(chan struct{}, min(n, 1<<20))
 }
 
 // limitTrackers keeps the first n UDP trackers (only UDP can be scraped;

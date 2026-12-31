@@ -62,6 +62,9 @@ var (
 // returns cookies and the page is fetched again with them.
 const flaresolverrMaxBody = 32 << 20
 
+// maxFlareSolverrPool caps FLARESOLVERR_POOL_SIZE.
+const maxFlareSolverrPool = 100
+
 // sessionPrefix names the sessions this process creates. Only sessions with
 // it are adopted at start: another indexer replica, or another app sharing
 // the solver, keeps its own (a session is one browser tab; two processes
@@ -99,6 +102,9 @@ func NewFlareSolverr(url string, timeoutMilli int, poolSize int) *FlareSolverr {
 	if poolSize <= 0 {
 		poolSize = 5
 	}
+	// each session is a browser tab; a typo must not break the start
+	// (makechan panics on a huge size)
+	poolSize = min(poolSize, maxFlareSolverrPool)
 	// FlareSolverr itself enforces maxTimeout; give the HTTP client some
 	// headroom so we receive its error response instead of cutting it off.
 	httpClient := &http.Client{

@@ -404,6 +404,11 @@ func (s *BetorDumpSync) Run(ctx context.Context) (int, error) {
 		s.saveRecord(ctx, rec)
 		return 0, nil
 	}
+	if len(dump.items) == 0 {
+		// recorded as good, it would make /indexers/betor answer empty from
+		// the index instead of scraping the site
+		return 0, errors.New("the dump has no torrents")
+	}
 	docs := betorDumpDocuments(dump.items)
 	sent := 0
 	var tasks []int64
