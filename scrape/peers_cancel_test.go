@@ -3,6 +3,7 @@ package goscrape
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"net"
 	"testing"
 	"time"
@@ -68,7 +69,9 @@ func TestGetLeechsAndSeedsCallerCancelDoesNotFailSharedScrape(t *testing.T) {
 
 	r := cache.NewRedis()
 	tracker := slowTracker(t, 250*time.Millisecond)
-	hash := "0123456789abcdef0123456789abcdef01234567"
+	// a hash of its own: with a Redis running, the answer of the last run would
+	// come from the cache
+	hash := fmt.Sprintf("%040x", time.Now().UnixNano())
 
 	ctxA, cancelA := context.WithCancel(context.Background())
 	errA := make(chan error, 1)

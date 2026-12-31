@@ -117,10 +117,9 @@ func (rc *ResponseCache) ttlFor(label string) time.Duration {
 const noCacheParam = "nocache"
 
 // freshRequested reports whether r (with query q) asks to skip the cached
-// response and may do so. When RESPONSE_CACHE_BYPASS_TOKEN is set, only
-// callers with "Authorization: Bearer <token>" may: otherwise anyone could
-// force a new scrape of the source sites on every request. Unset keeps the
-// old behavior (anyone may).
+// response and may do so: only callers with "Authorization: Bearer
+// <RESPONSE_CACHE_BYPASS_TOKEN>" may, since anyone else could force a new
+// scrape of the source sites on every request. Without the variable nobody may.
 func freshRequested(r *http.Request, q url.Values) bool {
 	fresh := strings.Contains(strings.ToLower(r.Header.Get("Cache-Control")), "no-cache")
 	if vals, ok := q[noCacheParam]; ok {
@@ -132,7 +131,7 @@ func freshRequested(r *http.Request, q url.Values) bool {
 	}
 	token := os.Getenv("RESPONSE_CACHE_BYPASS_TOKEN")
 	if token == "" {
-		return true
+		return false
 	}
 	got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	return subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1

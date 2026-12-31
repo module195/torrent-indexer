@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	handler "github.com/module195/torrent-indexer/api"
@@ -72,6 +74,9 @@ func newHTTPServer(addr string, h http.Handler) *http.Server {
 	}
 }
 
+// shutdownTimeout is below the 10 s docker waits before killing the container.
+const shutdownTimeout = 8 * time.Second
+
 func main() {
 	version := flag.Bool("version", false, "print the commit and the build time, and exit")
 	flag.Parse()
@@ -79,6 +84,9 @@ func main() {
 		fmt.Println(consts.VersionLine())
 		return
 	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
 	redis := cache.NewRedis()
 	searchIndex := meilisearch.NewSearchIndexer(os.Getenv("MEILISEARCH_ADDRESS"), os.Getenv("MEILISEARCH_KEY"), "torrents")
@@ -128,6 +136,8 @@ func main() {
 	if err == nil {
 		logging.Info().Dur("expiration", shortLivedCacheExpiration).Msg("Setting short-lived cache expiration")
 		req.SetShortLivedCacheExpiration(shortLivedCacheExpiration)
+	} else if v := os.Getenv("SHORT_LIVED_CACHE_EXPIRATION"); v != "" {
+		logging.Error().Err(err).Str("value", v).Msg("Failed to parse short-lived cache expiration; using 30m")
 	}
 	if v := os.Getenv("LONG_LIVED_CACHE_EXPIRATION"); v != "" {
 		longLivedCacheExpiration, err := str2duration.ParseDuration(v)
@@ -143,6 +153,7 @@ func main() {
 		FallbackTitleEnabled: os.Getenv("FALLBACK_TITLE_ENABLED") == "true",
 		TMDBReadToken:        strings.TrimSpace(os.Getenv("TMDB_API_READ_ACCESS_TOKEN")),
 		TMDBAPIKey:           strings.TrimSpace(os.Getenv("TMDB_API_KEY")),
+		OMDbAPIKey:           strings.TrimSpace(os.Getenv("OMDB_API_KEY")),
 	}
 
 	// Optional: load the betor catalog dump into Meilisearch on an interval.
@@ -176,7 +187,7 @@ func main() {
 		}
 		icfg.BetorDump = true
 		logging.Info().Str("url", dumpURL).Dur("interval", interval).Msg("Enabling betor dump sync")
-		(&handler.BetorDumpSync{URL: dumpURL, Interval: interval, Search: searchIndex, Store: redis, Metrics: metrics}).Start(context.Background())
+		(&handler.BetorDumpSync{URL: dumpURL, Interval: interval, Search: searchIndex, Store: redis, Metrics: metrics}).Start(ctx)
 	}
 
 	indexers := handler.NewIndexers(icfg, redis, metrics, req, searchIndex, magnetMetadataAPI)
@@ -253,8 +264,27 @@ func main() {
 	}
 
 	logging.Info().Str("port", port).Msg("Server listening")
-	err = newHTTPServer(":"+port, loggedIndexerMux).ListenAndServe()
-	if err != nil {
+	if err := serveUntil(ctx, newHTTPServer(":"+port, loggedIndexerMux), shutdownTimeout); err != nil {
 		logging.Fatal().Err(err).Msg("Server failed to start")
 	}
+	logging.Info().Msg("Server stopped")
+}
+
+// serveUntil serves until ctx ends, and then lets the requests in progress
+// finish, up to timeout: a deploy used to cut them.
+func serveUntil(ctx context.Context, srv *http.Server, timeout time.Duration) error {
+	failed := make(chan error, 1)
+	go func() { failed <- srv.ListenAndServe() }()
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+	logging.Info().Msg("Stopping: waiting for the requests in progress")
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	if err := srv.Shutdown(stopCtx); err != nil {
+		logging.Warn().Err(err).Msg("Requests cut by the shutdown")
+	}
+	return nil
 }

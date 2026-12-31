@@ -30,6 +30,11 @@ services:
       ## Basta uma das duas, no .env (chave gratuita em themoviedb.org).
       - TMDB_API_READ_ACCESS_TOKEN=${TMDB_API_READ_ACCESS_TOKEN:-}
       - TMDB_API_KEY=${TMDB_API_KEY:-}
+      ## OMDb (opcional): chave própria, gratuita em omdbapi.com/apikey.aspx.
+      ## Sem ela vale uma chave pública, que pode parar sem aviso.
+      - OMDB_API_KEY=${OMDB_API_KEY:-}
+      ## Senha para pular o cache (nocache=1). Sem ela ninguém pula.
+      - RESPONSE_CACHE_BYPASS_TOKEN=${RESPONSE_CACHE_BYPASS_TOKEN:-}
       ## FlareSolverr (opcional, desligado): nenhum indexer ativo precisa dele.
       ## Para ligar, suba também o serviço abaixo:
       ## FLARESOLVERR_ADDRESS=http://flaresolverr:8191 docker compose --profile flaresolverr up -d
@@ -55,7 +60,7 @@ services:
       # Liga/desliga a sincronização do dump do betor (false desliga mesmo com BETOR_DUMP_URL)
       # - BETOR_DUMP=true
       # - BETOR_DUMP_URL=https://catalogo-data.betor.top/items.json
-      # - BETOR_DUMP_INTERVAL=8h
+      # - BETOR_DUMP_INTERVAL=2h
 
       ## Magnet Metadata API (opcional, desligada): tamanho e lista de arquivos
       ## que os sites não dão. Para ligar, suba também o serviço abaixo:

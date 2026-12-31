@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -55,6 +56,31 @@ func manualPostAllowed(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1
 }
 
+// manualEntries returns the stored torrents by info hash, and removes the
+// expired ones.
+func (i *Indexer) manualEntries(ctx context.Context) (map[string]manualEntry, error) {
+	stored, err := i.redis.HGetAll(ctx, manualTorrentsRedisKey)
+	if err != nil {
+		return nil, err
+	}
+	entries := make(map[string]manualEntry, len(stored))
+	var expired []string
+	for hash, raw := range stored {
+		var e manualEntry
+		if json.Unmarshal([]byte(raw), &e) != nil || time.Since(e.AddedAt) > manualTorrentExpiration {
+			expired = append(expired, hash)
+			continue
+		}
+		entries[hash] = e
+	}
+	if len(expired) > 0 {
+		if err := i.redis.HDel(ctx, manualTorrentsRedisKey, expired...); err != nil {
+			logging.Warn().Err(err).Int("entries", len(expired)).Msg("Failed to remove expired manual torrents")
+		}
+	}
+	return entries, nil
+}
+
 func (i *Indexer) HandlerManualIndexer(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -80,8 +106,14 @@ func (i *Indexer) HandlerManualIndexer(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if n, err := i.redis.HLen(ctx, manualTorrentsRedisKey); err == nil && n >= manualMaxEntries {
-			writeManualError(w, i, http.StatusInsufficientStorage, errors.New("too many manual torrents"))
-			return
+			// the hash also holds expired entries, and the same magnet only
+			// replaces its own: neither may close the endpoint
+			entries, err := i.manualEntries(ctx)
+			_, stored := entries[infoHash]
+			if err == nil && len(entries) >= manualMaxEntries && !stored {
+				writeManualError(w, i, http.StatusInsufficientStorage, errors.New("too many manual torrents"))
+				return
+			}
 		}
 
 		var audio []schema.Audio
@@ -117,7 +149,7 @@ func (i *Indexer) HandlerManualIndexer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	stored, err := i.redis.HGetAll(ctx, manualTorrentsRedisKey)
+	stored, err := i.manualEntries(ctx)
 	if err != nil {
 		logging.ErrorWithRequest(r).Err(err).Msg("Failed to fetch manual torrents from Redis")
 		writeManualError(w, i, http.StatusInternalServerError, err)
@@ -125,17 +157,8 @@ func (i *Indexer) HandlerManualIndexer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	entries := make([]manualEntry, 0, len(stored))
-	var expired []string
-	for hash, raw := range stored {
-		var e manualEntry
-		if json.Unmarshal([]byte(raw), &e) != nil || time.Since(e.AddedAt) > manualTorrentExpiration {
-			expired = append(expired, hash)
-			continue
-		}
+	for _, e := range stored {
 		entries = append(entries, e)
-	}
-	if len(expired) > 0 {
-		_ = i.redis.HDel(ctx, manualTorrentsRedisKey, expired...)
 	}
 	// oldest first, as the list used to be
 	slices.SortFunc(entries, func(a, b manualEntry) int { return a.AddedAt.Compare(b.AddedAt) })

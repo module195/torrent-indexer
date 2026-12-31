@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -122,7 +121,7 @@ func TestTorrentFilmesHDsBlockedPosts(t *testing.T) {
 
 			w := httptest.NewRecorder()
 			q := time.Now().Format("150405.000000")
-			i.HandlerTorrentFilmesHDsIndexer(w, httptest.NewRequest(http.MethodGet, "/indexers/torrentfilmeshds?nocache=1&q=bloqueio"+q, nil))
+			i.HandlerTorrentFilmesHDsIndexer(w, withBypassToken(t, httptest.NewRequest(http.MethodGet, "/indexers/torrentfilmeshds?nocache=1&q=bloqueio"+q, nil)))
 			wantStatus := http.StatusOK
 			if c.failed {
 				wantStatus = http.StatusInternalServerError
@@ -135,11 +134,9 @@ func TestTorrentFilmesHDsBlockedPosts(t *testing.T) {
 }
 
 // With Redis: the raw result cache answers a repeat with HIT, and nocache=1
-// skips it. Skipped where no Redis runs (CI).
+// skips it.
 func TestTorrentFilmesHDsNoCache(t *testing.T) {
-	if err := cache.NewRedis().SetWithExpiration(context.Background(), "test:ping", []byte("1"), time.Second); err != nil {
-		t.Skip("no Redis:", err)
-	}
+	testRedis(t)
 	var hits atomic.Int32
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
@@ -151,7 +148,7 @@ func TestTorrentFilmesHDsNoCache(t *testing.T) {
 	q := "nocache-" + time.Now().Format("150405.000000")
 	get := func(extra string) string {
 		w := httptest.NewRecorder()
-		i.HandlerTorrentFilmesHDsIndexer(w, httptest.NewRequest(http.MethodGet, "/indexers/torrentfilmeshds?q="+q+extra, nil))
+		i.HandlerTorrentFilmesHDsIndexer(w, withBypassToken(t, httptest.NewRequest(http.MethodGet, "/indexers/torrentfilmeshds?q="+q+extra, nil)))
 		return w.Header().Get("X-Cache")
 	}
 	if got := get(""); got != "MISS" {

@@ -637,7 +637,12 @@ func Test_multiHandlerPromotesCachedSecondary(t *testing.T) {
 		mu.Unlock()
 		return true
 	}
-	_, p = runMulti(t, h, target+"&nocache=1")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, withBypassToken(t, httptest.NewRequest(http.MethodGet, target+"&nocache=1", nil)))
+	p = multiPayload{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
 	if len(probed) != 0 || stateOf(p, "torrentfilmeshds") != "background" {
 		t.Errorf("nocache: probed=%v state=%q", probed, stateOf(p, "torrentfilmeshds"))
 	}

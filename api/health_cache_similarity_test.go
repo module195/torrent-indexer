@@ -186,7 +186,7 @@ func Test_wantsFresh(t *testing.T) {
 		{"/indexers/x?q=a", "", false, "q=a"},
 	}
 	for _, c := range cases {
-		r := httptest.NewRequest(http.MethodGet, c.url, nil)
+		r := withBypassToken(t, httptest.NewRequest(http.MethodGet, c.url, nil))
 		if c.cacheControl != "" {
 			r.Header.Set("Cache-Control", c.cacheControl)
 		}

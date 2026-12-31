@@ -5,7 +5,6 @@ package handler
 // iguais, o X-Cache de cada um e o corpo devolvido.
 
 import (
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -21,15 +20,6 @@ var testMetricsOnce = sync.OnceValue(monitoring.NewMetrics)
 // newTestResponseCache guarda as respostas em memória: o CI não tem Redis.
 func newTestResponseCache() *ResponseCache {
 	return NewResponseCache(&Indexer{store: newMemStore(), metrics: testMetricsOnce()}, time.Minute)
-}
-
-func redisReachable() bool {
-	c, err := net.DialTimeout("tcp", "127.0.0.1:6379", 200*time.Millisecond)
-	if err != nil {
-		return false
-	}
-	c.Close()
-	return true
 }
 
 const cachedBody = `{"results":[{"title":"x"}],"count":1,"indexed_count":1}`
@@ -96,7 +86,7 @@ func TestResponseCacheKeyCanonicalization(t *testing.T) {
 	tag := time.Now().Format("150405.000000")
 	do := func(path string) string {
 		rec := httptest.NewRecorder()
-		h(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		h(rec, withBypassToken(t, httptest.NewRequest(http.MethodGet, path, nil)))
 		return rec.Header().Get("X-Cache")
 	}
 	if got := do("/indexers/caracterizacao?q=a-" + tag + "&season=1"); got != "MISS" {

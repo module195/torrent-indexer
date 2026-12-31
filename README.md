@@ -41,7 +41,7 @@ The server will be available at [http://localhost:8080/](http://localhost:8080/)
 
 ### Updating Meilisearch
 
-Meilisearch doesn't start on a database written by another version, so an image bump in `docker-compose.yml` needs one extra step on a server that already has data. Back up the `meili-data` volume first (the upgrade can't be undone), then start the new image once with `MEILI_UPGRADE_DB=true` in the `meilisearch` service's `environment`, and remove the variable when `docker compose logs meilisearch` shows it is up. Without a backup worth keeping, deleting the volume also works: the betor dump and the next searches fill the index again. In that case also delete the Redis key `betor-dump:sync`, or the dump may wait up to 24 hours to be sent again and `/indexers/betor` answers with what the index has until then.
+Meilisearch doesn't start on a database written by another version, so an image bump in `docker-compose.yml` needs one extra step on a server that already has data. Back up the `meili-data` volume first (the upgrade can't be undone), then start the new image once with `MEILI_UPGRADE_DB=true` in the `meilisearch` service's `environment`, and remove the variable when `docker compose logs meilisearch` shows it is up. Without a backup worth keeping, deleting the volume also works: the betor dump and the next searches fill the index again. The indexer notices at the next sync (or restart) that the dump is gone and sends it again.
 
 ## Configuration
 
@@ -71,20 +71,21 @@ You can configure the server using the following environment variables:
 - `TRACKER_SCRAPE_ALLOW_PRIVATE`: (optional) `true` lets the scraper reach trackers on loopback/private/link-local addresses (e.g. a tracker on your LAN). By default they are skipped, and a magnet's own trackers are capped at 20 UDP entries. Default: `false`
 - `REDIS_NAMESPACED_KEYS`: (optional) `true` prefixes Redis keys by type (`doc:`, `doc:short:`, `peers:`, `meta:`). Old keys expire on their own. Default: `false`
 - `REQUEST_TIMEOUT_MILLISECONDS`: (optional) Timeout for external scraping requests. Default: `5000`
-- `RESPONSE_CACHE_BYPASS_TOKEN`: (optional) When set, `nocache` and `Cache-Control: no-cache` are honored only with `Authorization: Bearer <token>`; without it they are ignored and the cached response is served. Default: `N/A` (anyone may bypass, as before)
+- `RESPONSE_CACHE_BYPASS_TOKEN`: (optional) `nocache` and `Cache-Control: no-cache` are honored only with `Authorization: Bearer <token>` with this value; otherwise they are ignored and the cached response is served. Default: `N/A` (nobody may bypass the cache)
 - `TMDB_API_READ_ACCESS_TOKEN` or `TMDB_API_KEY`: (optional) TMDB credential (the v4 read token wins when both are set; same names as in guindex). A title page without an IMDb link gets its IMDb ID looked up by title: on TMDB in pt-BR when there is a credential, then on OMDb and, for series, TVmaze. Only an answer with the same title and a matching year is accepted (a series must have been on the air in the page's year; a movie page without a year is not looked up), and all the calls for one page share a 2 s limit. The ID is kept in Redis for 7 days, and "not found" for 24 h, unless one of the APIs failed. Without a credential, titles that exist only in Portuguese usually stay without an ID. Default: `N/A`
+- `OMDB_API_KEY`: (optional) Your own OMDb key (free at omdbapi.com) for the IMDb lookup by title. When OMDb refuses it (invalid key, or daily limit reached), the shared public key is used. Default: `N/A` (public key only, which may stop working without notice)
 - `MANUAL_API_TOKEN`: (optional) `POST /indexers/manual` needs `Authorization: Bearer <token>` with this value. Default: `N/A` (the POST answers 401; the GET stays open)
 - `MEILISEARCH_ADDRESS`: (optional) The address of the MeiliSearch instance. Default: `N/A`
 - `MEILISEARCH_KEY`: (optional) The API key of the MeiliSearch instance. With the betor dump on, a key other than the master key also needs the actions `documents.get` and `tasks.get`. Default: `N/A`
 - `BETOR_DUMP`: (optional) `true` or `false` to turn the betor dump sync on or off without touching `BETOR_DUMP_URL`. `false` keeps it off even when `BETOR_DUMP_URL` is set; `true` turns it on and uses `https://catalogo-data.betor.top/items.json` when `BETOR_DUMP_URL` is empty. Needs `MEILISEARCH_ADDRESS`. Default: `N/A` (on when `BETOR_DUMP_URL` is set)
-- `BETOR_DUMP_URL`: (optional) URL of the betor catalog dump (e.g. `https://catalogo-data.betor.top/items.json`). When set, together with `MEILISEARCH_ADDRESS`, the indexer loads the whole catalog into Meilisearch at start and then on every interval, and `/indexers/betor?q=tt...` answers from it instead of the site (see "API for aggregating clients"). The route starts using a load only after Meilisearch finished indexing it (a load it does not finish in 10 minutes counts as failed). An unchanged file (same `ETag`) is not sent again, except once every 24 hours. Documents are upserted (PUT), so fields a scraper stored for the same hash and the dump doesn't have are kept (`files` and `date` come from the dump when it has them), and so is an IMDb link that came from another site (`imdb_src: site` in the document); base32 hashes become lowercase hex; a torrent whose name does not match the other names of its IMDb ID keeps its document but loses the IMDb link. A Redis lock keeps several replicas from running it at once. Default: `N/A` (disabled)
-- `BETOR_DUMP_INTERVAL`: (optional) How often to reload `BETOR_DUMP_URL`, in duration format (minimum `1m`). Default: `2h` (`8h` before 2026-12). A failed load is retried after 1, 2 and 5 minutes before waiting for the next interval
+- `BETOR_DUMP_URL`: (optional) URL of the betor catalog dump (e.g. `https://catalogo-data.betor.top/items.json`). When set, together with `MEILISEARCH_ADDRESS`, the indexer loads the whole catalog into Meilisearch at start and then on every interval, and `/indexers/betor?q=tt...` answers from it instead of the site (see "API for aggregating clients"). The route starts using a load only after Meilisearch finished indexing it (a load it does not finish in 10 minutes counts as failed). An unchanged file (same `ETag`) is not sent again, except once every 24 hours. Documents are upserted (PUT), so fields a scraper stored for the same hash and the dump doesn't have are kept (`files` and `date` come from the dump when it has them), and so is an IMDb link that came from another site (`imdb_src: site` in the document); base32 hashes become lowercase hex; a torrent whose name does not match the other names of its IMDb ID keeps its document but loses the IMDb link. A Redis lock keeps several replicas from running it at once, and a replica skips it when another finished one less than half an interval ago. An entry the indexer can't read is skipped; with more than 5% of them the load fails. Default: `N/A` (disabled)
+- `BETOR_DUMP_INTERVAL`: (optional) How often to reload `BETOR_DUMP_URL`, in duration format (minimum `1m`). Default: `2h` (`8h` before 2026-12). A failed load is retried after 1, 2 and 5 minutes before waiting for the next interval, and one that found another replica running tries again after 5 minutes
 - `REDIS_HOST`: (optional) The address of the Redis instance. Default: `localhost`
 - `REDIS_PASSWORD`: (optional) The password of the Redis instance. Default: `N/A`
 - `SHORT_LIVED_CACHE_EXPIRATION` (optional) The expiration time of the short-lived cache in duration format. Default: `30m`
     - This cache is used to cache homepage or search results.
     - Example: `30m`, `1h`, `1h30m`, `1h30m30s`
-- `LONG_LIVED_CACHE_EXPIRATION` (optional) The expiration time of the long-lived cache in duration format. Default: `7d`
+- `LONG_LIVED_CACHE_EXPIRATION` (optional) The expiration time of the long-lived cache in duration format. Default: `24h`
     - This cache is used to store the torrent webpages (posts). You can set it to a higher value because the torrent pages are not updated frequently.
 
 ### Extra Configuration
@@ -107,7 +108,7 @@ These additions are optional: existing routes and their JSON are unchanged, exce
 - **Unknown indexer** (since 2026-12): `/indexers/<name>` with a name that isn't in `indexer_names` (a typo, or an indexer that was turned off) answers `404` with `{"error": "unknown indexer ..."}`. It used to answer `200` with the payload of `/`. In `/indexers/multi` an unknown name is still a `skipped` call.
 - **Invalid values** (since 2026-12, the same on `/indexers/<name>`, `/indexers/multi` and `/search`): a parameter that can't be read (`limit=abc`, `season=0`, `year=abc`, `min_similarity=7`, an unknown `sortBy`) is ignored, as if it weren't there. A well-formed filter that matches nothing (`audio=klingon`) answers an empty list. `/search` without a valid `limit` returns up to 200. Every error body is JSON, `{"error": "..."}`.
 - **`audio=eng` and "Dual Áudio"** (since 2026-12): a release named Dual whose page lists only Portuguese passes `audio=eng` too, because the other track is almost always the English original. Its `audio` field still has just what the source gave.
-- **Cache bypass**: add `nocache=1` to an `/indexers/<name>` (or `/indexers/multi`) request, or send `Cache-Control: no-cache`, to skip the cached response and run the indexer again; the fresh result replaces the cached one. `nocache` is not part of the cache key. It skips only the response cache (for `torrentfilmeshds`, its own result cache), not the page cache of `SHORT_LIVED_CACHE_EXPIRATION`. With `RESPONSE_CACHE_BYPASS_TOKEN` set, the bypass also needs `Authorization: Bearer <token>`.
+- **Cache bypass**: add `nocache=1` to an `/indexers/<name>` (or `/indexers/multi`) request, or send `Cache-Control: no-cache`, to skip the cached response and run the indexer again; the fresh result replaces the cached one. `nocache` is not part of the cache key. It skips only the response cache (for `torrentfilmeshds`, its own result cache), not the page cache of `SHORT_LIVED_CACHE_EXPIRATION`. It needs `Authorization: Bearer <RESPONSE_CACHE_BYPASS_TOKEN>`: without the header, or with the variable unset, the parameter is ignored and the cached response is served.
 - **`build` in `/sources`** (and `/`): `revision` (commit, 7 characters; a plain `go build` adds `-dirty` when the tree has local changes), `version` (release tag; `unknown` in an image built from the `Dockerfile`) and, since 2026-12, `time` (RFC 3339, UTC, when it was built; `unknown` in a plain `go build`).
 - **`GET /sources?v=2`**: the same payload as `/sources` (including `indexer_names`) plus:
   - `api_version`: `2`
@@ -131,7 +132,7 @@ These additions are optional: existing routes and their JSON are unchanged, exce
 
 ## Integrating with Jackett
 
-You can integrate this indexer with Jackett by adding a new Torznab custom indexer. Here is an example of how to do it for the `bludv` indexer:
+You can integrate this indexer with Jackett by adding a new Torznab custom indexer. Here is an example of how to do it for the `bludv_ru` indexer:
 
 ```yaml
 ---
@@ -159,7 +160,7 @@ settings: []
 
 search:
   paths:
-    - path: "indexers/bludv?filter_results=true&q={{ .Keywords }}"
+    - path: "indexers/bludv_ru?filter_results=true&q={{ .Keywords }}"
       response:
         type: json
 

@@ -3,8 +3,10 @@ package handler
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -290,31 +292,51 @@ func parseBetorDate(s string) time.Time {
 	return time.Time{}
 }
 
+// betorLanguageNames maps the catalog's language codes to the audio names of
+// the API. One torrent in 16 of the catalog has a language besides the first
+// three (31/12): it used to be dropped, and a Japanese release came out with no
+// audio, or with only the dubbing.
+var betorLanguageNames = map[string]schema.Audio{
+	"pt": schema.AudioPortuguese, "pt-br": schema.AudioPortuguese, "ptbr": schema.AudioPortuguese, "pt-pt": schema.AudioPortuguese,
+	"en": schema.AudioEnglish, "eng": schema.AudioEnglish, "english": schema.AudioEnglish,
+	"es": schema.AudioSpanish, "spa": schema.AudioSpanish, "spanish": schema.AudioSpanish,
+	"ar": schema.AudioArabic, "bn": schema.AudioBengali, "cn": schema.AudioCantonese, "da": schema.AudioDanish,
+	"de": schema.AudioGerman, "el": schema.AudioGreek, "fa": schema.AudioFarsi, "fi": schema.AudioFinnish,
+	"fil": schema.AudioFilipino, "fr": schema.AudioFrench, "gu": schema.AudioGujarati, "he": schema.AudioHebrew,
+	"hi": schema.AudioHindi, "hu": schema.AudioHungarian, "id": schema.AudioIndonesian, "is": schema.AudioIcelandic,
+	"it": schema.AudioItalian, "ja": schema.AudioJapanese, "ko": schema.AudioKorean, "mr": schema.AudioMarathi,
+	"ms": schema.AudioMalay, "nl": schema.AudioDutch, "no": schema.AudioNorwegian, "pl": schema.AudioPolish,
+	"ru": schema.AudioRussian, "sr": schema.AudioSerbian, "sv": schema.AudioSwedish, "ta": schema.AudioTamil,
+	"te": schema.AudioTelugu, "th": schema.AudioThai, "tl": schema.AudioFilipino, "tr": schema.AudioTurkish,
+	"uk": schema.AudioUkrainian, "vi": schema.AudioVietnamese, "yue": schema.AudioCantonese, "zh": schema.AudioMandarin,
+}
+
 func parseBetorLanguages(languages string) []schema.Audio {
 	if languages == "" {
 		return nil
 	}
 	parts := strings.Split(languages, ",")
+	unknown := map[string]bool{}
 	var result []schema.Audio
 	seen := map[schema.Audio]bool{}
 
 	for _, lang := range parts {
 		lang = strings.TrimSpace(strings.ToLower(lang))
-		var name schema.Audio
-		switch lang {
-		case "pt", "pt-br", "ptbr":
-			name = "Português"
-		case "en", "eng", "english":
-			name = "Inglês"
-		case "es", "spa", "spanish", "pt-pt":
-			name = "Espanhol"
-		default:
+		if lang == "" {
+			continue
+		}
+		name, ok := betorLanguageNames[lang]
+		if !ok {
+			unknown[lang] = true
 			continue
 		}
 		if !seen[name] {
 			seen[name] = true
 			result = append(result, name)
 		}
+	}
+	if len(unknown) > 0 {
+		logging.Debug().Interface("languages", slices.Sorted(maps.Keys(unknown))).Msg("Betor languages without an audio name")
 	}
 	return result
 }
@@ -332,7 +354,7 @@ func formatBetorSize(bytes int64) string {
 }
 
 // extractBetorYear looks for a 4-digit year in multiple sources:
-// 1. torrent name, 2. provider URL, 3. file names, 4. inserted date (fallback).
+// 1. torrent name, 2. provider URL, 3. file names.
 func extractBetorYear(torrentName, providerURL string, item *goquery.Selection) string {
 	yearRe := reYearWord
 
@@ -355,13 +377,8 @@ func extractBetorYear(torrentName, providerURL string, item *goquery.Selection) 
 		}
 	}
 
-	// 4. Fallback: year from data-torrent-inserted-at (indexing date)
-	if inserted, ok := item.Attr("data-torrent-inserted-at"); ok && inserted != "" {
-		if y := yearRe.FindString(inserted); y != "" {
-			return y
-		}
-	}
-
+	// not data-torrent-inserted-at: the year the catalog got the torrent is not
+	// the year of the title, and a wrong year is worse than none
 	return ""
 }
 

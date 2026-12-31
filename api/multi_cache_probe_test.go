@@ -5,18 +5,13 @@ import (
 	"net/url"
 	"testing"
 	"time"
-
-	"github.com/module195/torrent-indexer/cache"
 )
 
 // The multi's cache probe must find torrentfilmeshds' own result cache: its
 // route has no respCache.Wrap, so ResponseCache.Cached alone never did, and
-// the cached secondary stayed in the background. Skipped where no Redis runs.
+// the cached secondary stayed in the background.
 func TestMultiCacheProbeFindsTorrentFilmesHDsCache(t *testing.T) {
-	if !redisReachable() {
-		t.Skip("no Redis")
-	}
-	r := cache.NewRedis()
+	r := testRedis(t)
 	i := &Indexer{redis: r, metrics: testMetricsOnce()}
 	ctx := context.Background()
 	q := "probe-" + time.Now().Format("150405.000000")

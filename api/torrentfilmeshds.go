@@ -631,6 +631,7 @@ func resolveLinkPHPs(ctx context.Context, i *Indexer, urls []string) []string {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
+			defer utils.RecoverAsError(nil, "link.php")
 			resolved[idx] = resolveLinkPHP(ctx, i, u)
 		}()
 	}

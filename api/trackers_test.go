@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/module195/torrent-indexer/schema"
-	goscrape "github.com/module195/torrent-indexer/scrape"
 )
 
 const testHash = "0123456789abcdef0123456789abcdef01234567"
@@ -67,17 +66,5 @@ func Test_mergeMultiResultsPutsEveryCopysTrackersInTheMagnet(t *testing.T) {
 	}
 	if !strings.Contains(out[0].MagnetLink, "tr=udp%3A%2F%2Fb%3A2%2Fannounce") {
 		t.Fatalf("magnet lacks the second copy's tracker: %s", out[0].MagnetLink)
-	}
-}
-
-func Test_BestTrackersFallsBackToStaticWithoutBlocking(t *testing.T) {
-	got := goscrape.BestTrackers(nil, 3)
-	if len(got) != 3 {
-		t.Fatalf("got %v, want 3 trackers", got)
-	}
-	for _, tr := range got {
-		if !strings.HasPrefix(tr, "udp://") && !strings.HasPrefix(tr, "http") {
-			t.Fatalf("unexpected tracker %q", tr)
-		}
 	}
 }

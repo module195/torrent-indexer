@@ -264,7 +264,7 @@ func TestBetorRouteAnswersFromTheDump(t *testing.T) {
 	url, _ := dumpServer(t, betorSample(t, "dump-6-itens.json"), `"v1"`)
 	m, store := newMemMeili(t), newMemStore()
 	s := &BetorDumpSync{URL: url, Interval: 2 * time.Hour, Search: m.search, Store: store}
-	if !s.runLocked(context.Background()) {
+	if s.runLocked(context.Background()) != syncDone {
 		t.Fatal("sync failed")
 	}
 	i, siteHits := newBetorTestIndexer(t, betorSample(t, "imdb-tt10919420.html"), m, store, true)
@@ -378,12 +378,14 @@ func TestBetorDumpSkipsUnchangedFile(t *testing.T) {
 			url, downloads := dumpServer(t, betorSample(t, "dump-6-itens.json"), `"v1"`)
 			m, store := newMemMeili(t), newMemStore()
 			if c.rec != nil {
+				m = newMemMeili(t, map[string]any{"id": "x", "betor_dump": true})
 				putRecord(t, store, *c.rec)
 			}
-			// the lock an older binary left must not skip the sync
+			// the locks older binaries left must not skip the sync
 			_ = store.SetWithExpiration(ctx, "betor-dump:lock", []byte("x"), 4*time.Hour)
+			_ = store.SetWithExpiration(ctx, "betor-dump:lock:v2", []byte("x"), 4*time.Hour)
 			s := &BetorDumpSync{URL: url, Interval: 2 * time.Hour, Search: m.search, Store: store}
-			if !s.runLocked(ctx) {
+			if s.runLocked(ctx) != syncDone {
 				t.Fatal("sync failed")
 			}
 			// 6 entries, two of them of the same torrent
@@ -402,9 +404,9 @@ func TestBetorDumpSkipsUnchangedFile(t *testing.T) {
 				t.Errorf("record kept for %v", ttl)
 			}
 
-			// skipped by its own lock: nothing is recorded
+			// it just ran: nothing is recorded
 			before := *rec
-			if !s.runLocked(ctx) {
+			if s.runLocked(ctx) != syncDone {
 				t.Fatal("a skipped sync is not a failure")
 			}
 			if after := readBetorDumpRecord(ctx, store); *after != before {
@@ -425,7 +427,7 @@ func TestBetorDumpWaitsForMeilisearch(t *testing.T) {
 		m.status = "processing"
 		s := &BetorDumpSync{URL: url, Interval: 2 * time.Hour, Search: m.search, Store: store}
 		done := make(chan bool, 1)
-		go func() { done <- s.runLocked(ctx) }()
+		go func() { done <- s.runLocked(ctx) == syncDone }()
 		m.waitDoc(t, round6S1)
 
 		i, siteHits := newBetorTestIndexer(t, betorSample(t, "imdb-tt10919420.html"), m, store, true)
@@ -461,7 +463,7 @@ func TestBetorDumpWaitsForMeilisearch(t *testing.T) {
 			m.status = c.status
 			s := &BetorDumpSync{URL: url, Interval: 2 * time.Hour, Search: m.search, Store: store, ApplyTimeout: c.timeout}
 			// neither the record nor the lock may stay
-			if s.runLocked(ctx) || len(store.values) != 0 {
+			if s.runLocked(ctx) != syncFailed || len(store.values) != 0 {
 				t.Errorf("the sync must fail and leave nothing stored: %q", store.values)
 			}
 		})
@@ -521,7 +523,7 @@ func TestBetorDumpKeepsSiteIMDb(t *testing.T) {
 		m.fail["/documents/fetch"] = http.StatusInternalServerError
 		store := newMemStore()
 		s := &BetorDumpSync{URL: url, Interval: 2 * time.Hour, Search: m.search, Store: store}
-		if s.runLocked(context.Background()) || m.upserted() != 0 || len(store.values) != 0 {
+		if s.runLocked(context.Background()) != syncFailed || m.upserted() != 0 || len(store.values) != 0 {
 			t.Errorf("the sync must fail before sending: %d documents, stored %q", m.upserted(), store.values)
 		}
 	})
@@ -594,7 +596,7 @@ func TestScrapedIMDbIsFromSite(t *testing.T) {
 	m := newMemMeili(t)
 	i.search = m.search
 	w := httptest.NewRecorder()
-	i.HandlerTorrentFilmesHDsIndexer(w, httptest.NewRequest(http.MethodGet, "/indexers/torrentfilmeshds?nocache=1&q=origem"+time.Now().Format("150405.000000"), nil))
+	i.HandlerTorrentFilmesHDsIndexer(w, withBypassToken(t, httptest.NewRequest(http.MethodGet, "/indexers/torrentfilmeshds?nocache=1&q=origem"+time.Now().Format("150405.000000"), nil)))
 	if d := m.waitDoc(t, hash); d["imdb_id"] != "tt1234567" || d["imdb_src"] != "site" {
 		t.Errorf("torrentfilmeshds document = %v", d)
 	}

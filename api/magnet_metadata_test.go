@@ -89,17 +89,11 @@ func Test_missingMetadataDoesNotHoldTheSearch(t *testing.T) {
 	}
 }
 
-// With Redis: the next search has the size and the files. Skipped where no
-// Redis runs (CI).
+// With Redis: the next search has the size and the files.
 func Test_storedMetadataFillsTheNextSearch(t *testing.T) {
 	ctx := context.Background()
-	rds := cache.NewRedis()
-	if err := rds.SetWithExpiration(ctx, "test:ping", []byte("1"), time.Second); err != nil {
-		t.Skip("no Redis:", err)
-	}
+	rds := testRedis(t)
 	const key = "magnet_metadata:" + packHash
-	_ = rds.Del(ctx, key)
-	t.Cleanup(func() { _ = rds.Del(ctx, key) })
 	release := make(chan struct{})
 	close(release)
 	i := NewIndexers(IndexersConfig{}, rds, nil, nil, nil, slowMetadataAPI(t, release))

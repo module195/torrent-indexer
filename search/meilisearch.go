@@ -66,85 +66,9 @@ func NewSearchIndexer(baseURL, apiKey, indexName string) *SearchIndexer {
 	}
 }
 
-// IndexTorrent indexes a single torrent item in Meilisearch.
-func (t *SearchIndexer) IndexTorrent(torrent schema.IndexedTorrent) error {
-	url := fmt.Sprintf("%s/indexes/%s/documents", t.BaseURL, t.IndexName)
-
-	torrentWithKey := struct {
-		Hash string `json:"id"`
-		schema.IndexedTorrent
-	}{
-		Hash:           torrent.InfoHash,
-		IndexedTorrent: torrent,
-	}
-
-	jsonData, err := json.Marshal(torrentWithKey)
-	if err != nil {
-		return fmt.Errorf("failed to marshal torrent data: %w", err)
-	}
-
-	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonData))
-	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if t.APIKey != "" {
-		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", t.APIKey))
-	}
-
-	resp, err := t.Client.Do(req)
-	if err != nil {
-		return fmt.Errorf("failed to execute request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	return nil
-}
-
-func (t *SearchIndexer) IndexTorrents(torrents []schema.IndexedTorrent) error {
-	url := fmt.Sprintf("%s/indexes/%s/documents", t.BaseURL, t.IndexName)
-
-	torrentsWithKey := make([]struct {
-		Hash string `json:"id"`
-		schema.IndexedTorrent
-	}, 0, len(torrents))
-	for _, torrent := range torrents {
-		torrentWithKey := struct {
-			Hash string `json:"id"`
-			schema.IndexedTorrent
-		}{
-			Hash:           torrent.InfoHash,
-			IndexedTorrent: torrent,
-		}
-		torrentsWithKey = append(torrentsWithKey, torrentWithKey)
-	}
-
-	jsonData, err := json.Marshal(torrentsWithKey)
-	if err != nil {
-		return fmt.Errorf("failed to marshal torrent data: %w", err)
-	}
-
-	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonData))
-	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if t.APIKey != "" {
-		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", t.APIKey))
-	}
-
-	resp, err := t.Client.Do(req)
-	if err != nil {
-		return fmt.Errorf("failed to execute request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	return nil
-}
-
 // UpsertDocuments adds or updates documents (PUT): fields a document does not
-// carry keep the value already stored, unlike IndexTorrents (POST), which
-// replaces the whole document. Each document needs an "id". Fails on any
+// carry keep the value already stored (a POST would replace the whole
+// document). Each document needs an "id". Fails on any
 // status other than 202, so callers can log it. Meilisearch only queues the
 // documents: taskUID is the task that applies them (see WaitTasks).
 func (t *SearchIndexer) UpsertDocuments(docs []map[string]any) (taskUID int64, err error) {
@@ -342,6 +266,19 @@ func (t *SearchIndexer) SearchBetorDump(ctx context.Context, imdbID string, limi
 		t.reapplySettingsSoon()
 	}
 	return hits, err
+}
+
+// HasBetorDump reports whether the index holds anything of the betor dump. An
+// index that doesn't exist, or without its settings yet, holds nothing.
+func (t *SearchIndexer) HasBetorDump(ctx context.Context) (bool, error) {
+	hits, err := t.query(ctx, map[string]any{"q": "", "limit": 1, "filter": "betor_dump = true"})
+	if err != nil {
+		if strings.Contains(err.Error(), "index_not_found") || strings.Contains(err.Error(), "invalid_search_filter") {
+			return false, nil
+		}
+		return false, err
+	}
+	return len(hits) > 0, nil
 }
 
 // EnsureSettings applies indexSettings. Meilisearch treats the same settings

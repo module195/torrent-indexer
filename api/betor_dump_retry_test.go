@@ -51,7 +51,7 @@ func TestBetorDumpFailedSyncReleasesLock(t *testing.T) {
 	}))
 	defer src.Close()
 	s := &BetorDumpSync{URL: src.URL, Interval: 8 * time.Hour, Search: meilisearch.NewSearchIndexer("http://127.0.0.1:1", "", "torrents"), Store: r}
-	if s.runLocked(ctx) {
+	if s.runLocked(ctx) != syncFailed {
 		t.Fatal("runLocked reported success for a failed sync")
 	}
 	if ok, err := r.Exists(ctx, betorDumpLockKey); err != nil || ok {

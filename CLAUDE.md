@@ -24,7 +24,7 @@ Indexador em Go 1.26 que raspa sites brasileiros de torrent e expõe JSON. É a 
 ## Contrato com o guindex (não quebrar)
 
 - `GET /indexers/<nome>`, `GET /indexers/multi?q=..&indexers=..&deadline_ms=..&settle_ms=..`, `GET /sources?v=2`, `GET /search` (só Meilisearch).
-- Header `X-Cache: HIT|MISS|SHARED|BYPASS`; `nocache=1` pula o cache de resposta.
+- Header `X-Cache: HIT|MISS|SHARED|BYPASS`; `nocache=1` pula o cache de resposta, só com `Authorization: Bearer <RESPONSE_CACHE_BYPASS_TOKEN>` (sem a variável, ninguém pula).
 - Tiers em `api/capabilities.go`: primary (bludv_ru, rede_torrent, starck-filmes, betor), secondary (torrentfilmeshds), reserve (torrent-dos-filmes, baixarapido).
 - Mudou JSON ou rota? Use `/mudar-contrato`: atualiza o README ("API for aggregating clients"), roda o `revisor-contrato` e acompanha o guindex.
 

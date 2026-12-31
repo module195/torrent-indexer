@@ -99,7 +99,7 @@
           
           const formattedStats = `
               <span class="text-sm text-gray-500">
-                <span class="text-green-400 font-medium">${stats.numberOfDocuments?.toLocaleString()+'+' || 'N/A'}</span> indexed torrents!
+                <span class="text-green-400 font-medium">${Number.isFinite(stats.numberOfDocuments) ? stats.numberOfDocuments.toLocaleString() + '+' : 'N/A'}</span> indexed torrents!
               </span>
           `;
           

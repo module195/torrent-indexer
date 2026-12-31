@@ -121,6 +121,10 @@ func (i *Requster) GetDocument(ctx context.Context, url string, referer ...strin
 		return i.fetchDocument(ctx, url, ref, key)
 	}
 
+	type fetched struct {
+		body      []byte
+		errorPage bool
+	}
 	ch := i.sf.DoChan(key, func() (_ interface{}, err error) {
 		// the shared fetch runs outside the handler goroutine, where a
 		// panic would end the whole process instead of one request
@@ -132,7 +136,8 @@ func (i *Requster) GetDocument(ctx context.Context, url string, referer ...strin
 			return nil, err
 		}
 		defer rc.Close()
-		return io.ReadAll(rc)
+		body, err := io.ReadAll(rc)
+		return fetched{body, IsErrorPage(rc)}, err
 	})
 	select {
 	case res := <-ch:
@@ -143,7 +148,8 @@ func (i *Requster) GetDocument(ctx context.Context, url string, referer ...strin
 			logging.Debug().Str("url", url).Msg("Request coalesced with an in-flight fetch")
 		}
 		// each caller gets its own reader over the shared bytes
-		return io.NopCloser(bytes.NewReader(res.Val.([]byte))), nil
+		doc := res.Val.(fetched)
+		return newDocument(doc.body, doc.errorPage), nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -277,7 +283,26 @@ func (i *Requster) fetchDocument(ctx context.Context, url, ref, key string) (io.
 		return nil, fmt.Errorf("response is a challange")
 	}
 
-	return io.NopCloser(bytes.NewReader(bodyByte)), nil
+	return newDocument(bodyByte, !cacheable), nil
+}
+
+// errorPage marks the body of a page the site answered with an error status.
+type errorPage struct{ io.ReadCloser }
+
+func newDocument(body []byte, isErrorPage bool) io.ReadCloser {
+	rc := io.NopCloser(bytes.NewReader(body))
+	if isErrorPage {
+		return errorPage{rc}
+	}
+	return rc
+}
+
+// IsErrorPage reports whether a body returned by GetDocument came with an error
+// status (a 404). It can still be read, since some sites answer an empty search
+// with one, but must not be kept as the page's content.
+func IsErrorPage(rc io.ReadCloser) bool {
+	_, ok := rc.(errorPage)
+	return ok
 }
 
 // warnIfMoved logs when a site redirected the request to another domain: it
