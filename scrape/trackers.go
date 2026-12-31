@@ -247,6 +247,16 @@ var staticAdditionalTrackers = []string{
 	"udp://tracker.bittor.pw:1337/announce",
 }
 
+// UseStaticTrackers makes the process answer with the static list and never
+// download the dynamic one. For tests of other packages: the download changes
+// what every later test sees.
+func UseStaticTrackers() {
+	trackersMemMu.Lock()
+	defer trackersMemMu.Unlock()
+	trackersMem = staticAdditionalTrackers
+	trackersMemExpires = time.Now().Add(24 * time.Hour)
+}
+
 // best-list refresh started by BestTrackers, so a burst of cold requests
 // starts a single fetch
 var trackersRefreshing atomic.Bool

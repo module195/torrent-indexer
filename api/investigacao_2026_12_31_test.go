@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/module195/torrent-indexer/cache"
 	"github.com/module195/torrent-indexer/monitoring"
 	"github.com/module195/torrent-indexer/requester"
 	"github.com/module195/torrent-indexer/schema"
@@ -240,6 +241,13 @@ func TestManualCapCountsOnlyLiveEntries(t *testing.T) {
 		return postManual(i, `{"magnetLink":"magnet:?xt=urn:btih:`+hash+`&dn=x"}`, "Authorization", "Bearer segredo").Code
 	}
 	stored, fresh := fmt.Sprintf("%040x", 7), strings.Repeat("f", 40)
+	// known peers: without them the POST scrapes real trackers, and the list it
+	// downloads stays in memory for the tests that run after this one
+	for _, hash := range []string{stored, fresh} {
+		if err := redis.SetWithExpiration(ctx, cache.Key(cache.KindPeers, hash, hash), []byte(`{"seed":5,"leech":1}`), time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
 	fill(manualMaxEntries, time.Now())
 	if code := post(fresh); code != http.StatusInsufficientStorage {
 		t.Errorf("new magnet over the cap: %d, want 507", code)
