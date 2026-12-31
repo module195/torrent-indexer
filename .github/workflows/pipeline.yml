@@ -53,16 +53,13 @@ jobs:
         run: git config --global --add safe.directory $GITHUB_WORKSPACE;  git describe --dirty --always --tags
 
       - name: Download dependencies
-        if: steps.cache-go.outputs.cache-hit != 'true'
-        continue-on-error: ${{contains(matrix.go_version, 'beta') || contains(matrix.go_version, 'rc')}}
         run: go mod download
 
       - name: Test
-        continue-on-error: ${{contains(matrix.go_version, 'beta') || contains(matrix.go_version, 'rc')}}
         run: go test -shuffle=on -race -cover ./... -v
 
   # Vulnerabilidades conhecidas nos módulos e na biblioteca padrão que o código
-  # de fato alcança. Fica fora do `needs` do build: avisa sem travar a release.
+  # de fato alcança. Job à parte: avisa sem travar os outros.
   govulncheck:
     name: govulncheck
     runs-on: ubuntu-latest

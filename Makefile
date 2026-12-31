@@ -3,10 +3,10 @@ build:
 	docker build -t torrent-indexer .
 
 lint:
-	go run github.com/golangci/golangci-lint/cmd/golangci-lint@latest run -v --timeout 5m
+	GOTOOLCHAIN=go1.26.0 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.2 run --timeout 5m
 
 run:
 	go run main.go
 
 test:
-	go test -v ./...
+	go test -race -shuffle=on ./...

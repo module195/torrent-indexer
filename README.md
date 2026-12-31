@@ -5,9 +5,7 @@
 
 This is a simple torrent indexer that can be used to index torrents from HTML pages. It is written in Golang and uses Redis as a cache.
 
-## Test it
-
-Visit [https://torrent-indexer.darklyn.org/](https://torrent-indexer.darklyn.org/) to test it.
+This is a fork of [felipemarinho97/torrent-indexer](https://github.com/felipemarinho97/torrent-indexer), with its own list of sites and the API that [guindex](https://github.com/module195/guindex) uses. The Discord and Sponsor links above are the original author's.
 
 ## Supported sites
 
@@ -106,9 +104,9 @@ These additions are optional: existing routes and their JSON are unchanged, exce
 - **`Server-Timing` header** (since 2026-12) on an `X-Cache: MISS` of `/indexers/<name>`: where the run spent its time, in ms, e.g. `listing;dur=412, pages;dur=1630, post;dur=35, page_max;dur=900, imdb_max;dur=0, peers_max;dur=700`. `listing` (search page read), `pages` (title pages, IMDb lookups and seeders) and `post` (filters, sort and JSON) add up to the whole run; `page_max`, `imdb_max` and `peers_max` are the slowest title page, IMDb lookup and seeders query, which run at once inside `pages` (0: none ran; `baixarapido` leaves out the pages it gave up on when its time ran out). It is absent in `HIT`, `SHARED` and `BYPASS`, from `torrentfilmeshds`, from `betor` when it answers from the dump and when the listing couldn't be read.
 - **Query length**: every route answers `400` with `{"error": "q longer than 512 bytes"}` when any `q` is longer than 512 bytes, before the indexer runs.
 - **Unknown indexer** (since 2026-12): `/indexers/<name>` with a name that isn't in `indexer_names` (a typo, or an indexer that was turned off) answers `404` with `{"error": "unknown indexer ..."}`. It used to answer `200` with the payload of `/`. In `/indexers/multi` an unknown name is still a `skipped` call.
-- **Invalid values** (since 2026-12, the same on `/indexers/<name>`, `/indexers/multi` and `/search`): a parameter that can't be read (`limit=abc`, `season=0`, `year=abc`, `min_similarity=7`, an unknown `sortBy`) is ignored, as if it weren't there. A well-formed filter that matches nothing (`audio=klingon`) answers an empty list. `/search` without a valid `limit` returns up to 200. Every error body is JSON, `{"error": "..."}`.
+- **Invalid values** (since 2026-12, the same on `/indexers/<name>`, `/indexers/multi` and `/search`): a parameter that can't be read (`limit=abc`, `season=0`, `year=abc`, `min_similarity=7` or `NaN`, an unknown `sortBy`) is ignored, as if it weren't there. A well-formed filter that matches nothing (`audio=klingon`) answers an empty list. `/search` without a valid `limit` returns up to 200. Every error body is JSON, `{"error": "..."}`.
 - **`audio=eng` and "Dual Áudio"** (since 2026-12): a release named Dual whose page lists only Portuguese passes `audio=eng` too, because the other track is almost always the English original. Its `audio` field still has just what the source gave.
-- **Cache bypass**: add `nocache=1` to an `/indexers/<name>` (or `/indexers/multi`) request, or send `Cache-Control: no-cache`, to skip the cached response and run the indexer again; the fresh result replaces the cached one. `nocache` is not part of the cache key. It skips only the response cache (for `torrentfilmeshds`, its own result cache), not the page cache of `SHORT_LIVED_CACHE_EXPIRATION`. It needs `Authorization: Bearer <RESPONSE_CACHE_BYPASS_TOKEN>`: without the header, or with the variable unset, the parameter is ignored and the cached response is served.
+- **Cache bypass**: add `nocache=1` to an `/indexers/<name>` (or `/indexers/multi`) request, or send `Cache-Control: no-cache`, to skip the cached response and run the indexer again; the fresh result replaces the cached one. `nocache` is not part of the cache key. It skips only the response cache (for `torrentfilmeshds`, its own result cache), not the page cache of `SHORT_LIVED_CACHE_EXPIRATION`. It needs `Authorization: Bearer <RESPONSE_CACHE_BYPASS_TOKEN>`: without the header, or with the variable unset, the parameter is ignored and the cached response is served. Any method (`POST`, `HEAD`...) goes through the same cache.
 - **`build` in `/sources`** (and `/`): `revision` (commit, 7 characters; a plain `go build` adds `-dirty` when the tree has local changes), `version` (release tag; `unknown` in an image built from the `Dockerfile`) and, since 2026-12, `time` (RFC 3339, UTC, when it was built; `unknown` in a plain `go build`).
 - **`GET /sources?v=2`**: the same payload as `/sources` (including `indexer_names`) plus:
   - `api_version`: `2`
@@ -293,26 +291,6 @@ search:
 ```
 
 
-## Mirrors
+# Public instance
 
-- N/A
-
-### Community Mirrors
-
-If you're running a public instance of torrent-indexer and would like to share it with the community, please open a **Merge Request** adding your instance to this list!
-
-**Requirements for community mirrors:**
-- Must be publicly accessible
-- Should have reasonable uptime
-- Include geographic location information
-- Provide contact information for maintenance issues
-
-# Warning
-
-The instance running at [https://torrent-indexer.darklyn.org/](https://torrent-indexer.darklyn.org/) is my personal instance and it is not guaranteed to be up all the time. Also, for better availability, I recommend deploying your own instance because the Cloudflare protection may block requests from indexed sites if too many requests are made in a short period of time from the same IP.
-
-If I notice that the instance is being used a lot, I may block requests from Jackett/Prowlarr to avoid overloading the server. I can also redirect your requests to a fake instance without prior notice. Consider yourself warned.
-
-## If you cannot self-host
-
-**If you really need to use my [instance](https://torrent-indexer.darklyn.org) continuously without the risk of being IP blocked, please subscribe to my [GitHub Sponsors](https://github.com/sponsors/felipemarinho97) (any tier) and let me know about your support ❤️ via [Discord](https://discord.gg/7wqNywmpQW).**
+This fork has no public instance: deploy your own. The original project runs one at [torrent-indexer.darklyn.org](https://torrent-indexer.darklyn.org/), with other indexers and its author's own rules of use, described in [its README](https://github.com/felipemarinho97/torrent-indexer#readme).

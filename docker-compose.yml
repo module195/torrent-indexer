@@ -2,8 +2,7 @@
 # Uso: docker compose up -d --build   →  http://localhost:8080/
 services:
   torrent-indexer:
-    # Build local deste fork. Se a pipeline publicar a imagem, dá para trocar por:
-    # image: ghcr.io/module195/torrent-indexer:develop
+    # Build local deste fork: não há imagem publicada.
     build:
       context: .
       args:
